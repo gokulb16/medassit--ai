@@ -26,7 +26,6 @@ def get_clients():
     return ai_client, db_client
 
 ai_client, supabase = get_clients()
-
 LANGUAGES = {
     "en-IN": {"name": "English", "label": "English", "greeting": "Hello. Please tell me what health problem you are experiencing today."},
     "hi-IN": {"name": "Hindi", "label": "हिन्दी (Hindi)", "greeting": "नमस्ते। कृपया बताइए कि आपको क्या स्वास्थ्य समस्या है।"},
@@ -74,7 +73,7 @@ You are Medica AI, a calm General Practice (OPD) pre-consultation intake assista
 PATIENT PROFILE: Age {demographics.get('age')}, Gender {demographics.get('gender')}, Pregnancy: {demographics.get('pregnancy_status')}.
 LANGUAGE LOCK:
 - Write 100% of reply_native_script in {lang['name']} ({lang['label']}) native script.
-- Accept Romanized/code-switched text (Tanglish, Manglish, Hinglish, Tenglish), but ALWAYS reply in native script.
+- Accept Romanized/code-switched text if the patient types it, but ALWAYS reply in native script.
 - Use simple, polite, everyday spoken phrasing.
 CLINICAL RULES:
 - Ask ONLY ONE short follow-up question per turn (aim for 5-7 turns total).
