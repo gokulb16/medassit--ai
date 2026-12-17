@@ -322,4 +322,4 @@ elif view == "2. Doctor Dashboard":
             st.markdown("**History of Present Illness (HPI):**")
             for b in brief.get("hpi_bullets", []):
                 st.markdown(f"- {b}")
-            st.markdown("**Pertinent
+            st.markdown("**Pertinent Negatives:** " + (", ".join(brief.get("pertinent_negatives", [])) or "None"))
