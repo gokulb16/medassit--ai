@@ -1,10 +1,13 @@
+import io
 import json
+import time
 from typing import List, Literal
 import streamlit as st
 from pydantic import BaseModel
 from google import genai
 from google.genai import types
 from supabase import create_client, Client
+from gtts import gTTS
 
 st.set_page_config(page_title="Medica AI", page_icon="🩺", layout="wide")
 
@@ -26,6 +29,7 @@ def get_clients():
     return ai_client, db_client
 
 ai_client, supabase = get_clients()
+
 LANGUAGES = {
     "en-IN": {"name": "English", "label": "English", "greeting": "Hello. Please tell me what health problem you are experiencing today."},
     "hi-IN": {"name": "Hindi", "label": "हिन्दी (Hindi)", "greeting": "नमस्ते। कृपया बताइए कि आपको क्या स्वास्थ्य समस्या है।"},
@@ -33,6 +37,8 @@ LANGUAGES = {
     "te-IN": {"name": "Telugu", "label": "తెలుగు (Telugu)", "greeting": "నమస్కారం. మీకు ఎలాంటి ఆరోగ్య సమస్య ఉందో చెప్పండి."},
     "ml-IN": {"name": "Malayalam", "label": "മലയാളം (Malayalam)", "greeting": "നമസ്കാരം. നിങ്ങൾക്ക് എന്താണ് ആരോഗ്യപ്രശ്നം എന്ന് പറയാമോ?"},
 }
+
+GTTS_LANG = {"en-IN": "en", "hi-IN": "hi", "ta-IN": "ta", "te-IN": "te", "ml-IN": "ml"}
 
 # --- PYDANTIC SCHEMAS ---
 class IntakeTurnResponse(BaseModel):
@@ -65,7 +71,7 @@ class TranslatedPrescription(BaseModel):
     medicines: List[TranslatedMedicine]
     follow_up_native: str
 
-# --- AI FUNCTIONS ---
+# --- AI & VOICE FUNCTIONS ---
 def run_intake_turn(transcript: list, patient_lang: str, demographics: dict) -> IntakeTurnResponse:
     lang = LANGUAGES[patient_lang]
     system_prompt = f"""
@@ -83,17 +89,25 @@ CLINICAL RULES:
 - RED FLAGS: Chest pain/pressure, severe breathing trouble, sudden one-sided weakness/slurred speech, heavy bleeding, lip/throat swelling, or self-harm -> set red_flag_detected=True and advise urgent emergency/nurse care in {lang['name']}.
 """
     formatted = "\n".join([f"{m['role'].upper()}: {m['text']}" for m in transcript])
-    res = ai_client.models.generate_content(
-        model=MODEL_ID,
-        contents=formatted,
-        config=types.GenerateContentConfig(
-            system_instruction=system_prompt,
-            response_mime_type="application/json",
-            response_schema=IntakeTurnResponse,
-            temperature=0.2,
-        ),
-    )
-    return IntakeTurnResponse.model_validate_json(res.text)
+    for attempt in range(3):
+        try:
+            res = ai_client.models.generate_content(
+                model=MODEL_ID,
+                contents=formatted,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_prompt,
+                    response_mime_type="application/json",
+                    response_schema=IntakeTurnResponse,
+                    temperature=0.2,
+                ),
+            )
+            return IntakeTurnResponse.model_validate_json(res.text)
+        except Exception:
+            if attempt < 2:
+                time.sleep(2)
+            else:
+                st.error("The AI server is momentarily busy. Please send your message again.")
+                st.stop()
 
 def generate_doctor_brief(transcript: list, patient_lang: str, doctor_lang: str, demographics: dict) -> dict:
     p_lang = LANGUAGES[patient_lang]["name"]
@@ -133,6 +147,24 @@ Follow-up: "{follow_up}"
         ),
     )
     return TranslatedPrescription.model_validate_json(res.text).model_dump()
+
+def transcribe_audio(audio_bytes: bytes, lang_code: str) -> str:
+    lang_name = LANGUAGES[lang_code]["name"]
+    res = ai_client.models.generate_content(
+        model=MODEL_ID,
+        contents=[
+            types.Part.from_bytes(data=audio_bytes, mime_type="audio/wav"),
+            f"Transcribe this patient's spoken symptoms accurately in {lang_name}. Return ONLY the transcribed text.",
+        ],
+    )
+    return res.text.strip()
+
+def text_to_speech(text: str, lang_code: str) -> bytes:
+    tts = gTTS(text=text, lang=GTTS_LANG.get(lang_code, "en"), slow=False)
+    buf = io.BytesIO()
+    tts.write_to_fp(buf)
+    buf.seek(0)
+    return buf.read()
 
 # --- SESSION STATE ---
 for key, default in [
@@ -198,7 +230,26 @@ if view == "1. Patient Check-In":
             with st.chat_message("assistant" if msg["role"] == "model" else "user"):
                 st.write(msg["text"])
 
-        user_text = st.chat_input("Type your symptoms in your language (or Tanglish/Manglish/Hinglish)...")
+        # Play audio for the latest AI question
+        last_msg = st.session_state.p_messages[-1]
+        if last_msg["role"] == "model":
+            if st.button("🔊 Listen to Question"):
+                st.audio(text_to_speech(last_msg["text"], st.session_state.p_lang), format="audio/mp3")
+
+        # Voice input (resets automatically after each turn)
+        audio_input = st.audio_input(
+            "🎤 Tap to speak your symptoms",
+            key=f"mic_{len(st.session_state.p_messages)}",
+        )
+        typed_text = st.chat_input("Or type your symptoms in your selected language...")
+
+        user_text = None
+        if audio_input is not None:
+            with st.spinner("Listening & transcribing..."):
+                user_text = transcribe_audio(audio_input.getvalue(), st.session_state.p_lang)
+        elif typed_text:
+            user_text = typed_text
+
         if user_text:
             st.session_state.p_messages.append({"role": "user", "text": user_text})
             with st.spinner("Analyzing..."):
@@ -215,22 +266,25 @@ if view == "1. Patient Check-In":
                 summary = generate_doctor_brief(
                     st.session_state.p_messages, st.session_state.p_lang, "en-IN", st.session_state.p_demo
                 )
-                inserted = supabase.table("consultations").insert({
-                    "patient_name": st.session_state.p_name,
-                    "patient_phone": st.session_state.p_phone or None,
-                    "demographics": st.session_state.p_demo,
-                    "patient_language": st.session_state.p_lang,
-                    "doctor_language": "en-IN",
-                    "consent_given": True,
-                    "status": "WAITING",
-                    "red_flag_detected": st.session_state.p_red_flag,
-                    "transcript": st.session_state.p_messages,
-                    "clinical_summary": summary,
-                }).execute()
-                row = inserted.data[0]
-                st.session_state.p_token = f"T-{100 + row['token_number']}"
-                st.session_state.p_step = "done"
-                st.rerun()
+                try:
+                    inserted = supabase.table("consultations").insert({
+                        "patient_name": st.session_state.p_name,
+                        "patient_phone": st.session_state.p_phone or None,
+                        "demographics": st.session_state.p_demo,
+                        "patient_language": st.session_state.p_lang,
+                        "doctor_language": "en-IN",
+                        "consent_given": True,
+                        "status": "WAITING",
+                        "red_flag_detected": st.session_state.p_red_flag,
+                        "transcript": st.session_state.p_messages,
+                        "clinical_summary": summary,
+                    }).execute()
+                    row = inserted.data[0]
+                    st.session_state.p_token = f"T-{100 + row['token_number']}"
+                    st.session_state.p_step = "done"
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Database error: {e}")
         if col_b.button("Reset Intake"):
             st.session_state.p_step = "setup"
             st.rerun()
@@ -322,3 +376,122 @@ elif view == "2. Doctor Dashboard":
             for b in brief.get("hpi_bullets", []):
                 st.markdown(f"- {b}")
             st.markdown("**Pertinent Negatives:** " + (", ".join(brief.get("pertinent_negatives", [])) or "None"))
+        with c2:
+            st.markdown("**Chronic Conditions:** " + (", ".join(brief.get("chronic_conditions", [])) or "None"))
+            st.markdown("**Current Medications:** " + (", ".join(brief.get("current_medications", [])) or "None"))
+            allergies = brief.get("allergies", [])
+            if allergies:
+                st.warning("**Allergies:** " + ", ".join(allergies))
+            else:
+                st.markdown("**Allergies:** None reported")
+
+        with st.expander("View Original Transcript & Quotes"):
+            for q in brief.get("notable_quotes", []):
+                st.markdown(f"> *{q.get('original')}* → {q.get('translated')}")
+            st.json(selected.get("transcript", []))
+
+    st.divider()
+
+    # Prescription Builder
+    st.subheader("Post-Consultation Prescription & Lab Orders")
+    labs = st.multiselect(
+        "Recommended Lab Tests",
+        ["CBC", "Fasting Blood Sugar", "HbA1c", "Dengue NS1", "Thyroid Profile", "Urine Routine", "ECG", "Chest X-Ray"],
+        default=selected.get("lab_tests") or [],
+    )
+
+    m1, m2, m3, m4 = st.columns([3, 2, 2, 1])
+    med_name = m1.text_input("Medicine Name & Strength (e.g. Paracetamol 500mg)")
+    med_sched = m2.selectbox("Schedule", ["1-0-1", "1-1-1", "0-0-1", "1-0-0", "SOS (As needed)"])
+    med_timing = m3.selectbox("Meal Timing", ["After food", "Before food", "Anytime"])
+    med_days = m4.number_input("Days", min_value=1, max_value=90, value=3)
+
+    # Allergy Guardrail
+    patient_allergies = [a.lower() for a in brief.get("allergies", [])]
+    if med_name and any(a in med_name.lower() for a in patient_allergies if a and a != "none"):
+        st.error(f"⚠️ ALLERGY ALERT: Patient reported allergy matching '{med_name}'!")
+
+    if st.button("+ Add Medicine") and med_name:
+        st.session_state.rx_list.append({
+            "name": med_name, "schedule": med_sched, "timing": med_timing, "days": med_days
+        })
+
+    if st.session_state.rx_list:
+        st.table(st.session_state.rx_list)
+        if st.button("Clear Medicine List"):
+            st.session_state.rx_list = []
+            st.rerun()
+
+    follow_up = st.text_input("Follow-up Advice", value="Return in 3 days if symptoms persist.")
+
+    if st.button("Approve, Translate & Save Prescription", type="primary"):
+        with st.spinner("Translating prescription into patient's native language..."):
+            translated_rx = translate_prescription(st.session_state.rx_list, follow_up, selected["patient_language"])
+            final_rx = {
+                "medicines_english": st.session_state.rx_list,
+                "follow_up_english": follow_up,
+                "translated": translated_rx,
+                "approved": True,
+            }
+            supabase.table("consultations").update({
+                "lab_tests": labs,
+                "prescription": final_rx,
+                "status": "COMPLETED",
+            }).eq("id", selected["id"]).execute()
+            st.session_state.rx_list = []
+            st.success("Prescription finalized! Open '3. Patient Take-Home Slip' to view or print.")
+
+# ==========================================
+# VIEW 3: DUAL-LANGUAGE TAKE-HOME SLIP
+# ==========================================
+elif view == "3. Patient Take-Home Slip":
+    st.title("Dual-Language Patient Take-Home Slip")
+    res = supabase.table("consultations").select("*").eq("status", "COMPLETED").order("created_at", desc=True).limit(20).execute()
+    completed = res.data or []
+    if not completed:
+        st.info("No finalized prescriptions yet. Approve a prescription in the Doctor Dashboard first.")
+        st.stop()
+
+    rec = st.selectbox(
+        "Select Completed Consultation",
+        options=completed,
+        format_func=lambda r: f"T-{100 + r['token_number']} | {r['patient_name']} ({LANGUAGES.get(r['patient_language'], {}).get('label', '')})",
+    )
+
+    rx = rec.get("prescription") or {}
+    translated = rx.get("translated") or {}
+    p_lang_label = LANGUAGES.get(rec["patient_language"], {}).get("label", rec["patient_language"])
+
+    st.markdown(f"### 🩺 Medica AI Clinic — Token **T-{100 + rec['token_number']}**")
+    st.markdown(f"**Patient:** {rec['patient_name']} | **Language:** {p_lang_label}")
+
+    if rec.get("vitals"):
+        v = rec["vitals"]
+        st.caption(f"Vitals — BP: {v.get('bp')} | Temp: {v.get('temp')}°F | Pulse: {v.get('pulse')} | SpO₂: {v.get('spo2')}%")
+
+    st.divider()
+    st.subheader("Medicines (English for Pharmacist + Native Instructions for Patient)")
+    for item in translated.get("medicines", []):
+        st.markdown(f"**💊 {item.get('medicine_name_english')}**")
+        st.info(item.get("patient_instruction_native"))
+
+    if rec.get("lab_tests"):
+        st.subheader("Recommended Lab Tests")
+        st.write(", ".join(rec["lab_tests"]))
+
+    st.subheader("Follow-Up Advice")
+    st.write(f"**English:** {rx.get('follow_up_english', '')}")
+    st.success(f"**{p_lang_label}:** {translated.get('follow_up_native', '')}")
+
+    if st.button("🔊 Listen to Full Prescription Instructions"):
+        spoken_parts = [
+            f"{m.get('medicine_name_english')}. {m.get('patient_instruction_native')}"
+            for m in translated.get("medicines", [])
+        ]
+        if translated.get("follow_up_native"):
+            spoken_parts.append(translated["follow_up_native"])
+        full_speech = " . ".join(spoken_parts)
+        with st.spinner("Generating audio..."):
+            st.audio(text_to_speech(full_speech, rec["patient_language"]), format="audio/mp3")
+
+    st.caption("Tip: Press Ctrl+P (or Share → Print on mobile) to print or save this slip as a PDF.")
