@@ -165,7 +165,15 @@ def text_to_speech(text: str, lang_code: str) -> bytes:
     tts.write_to_fp(buf)
     buf.seek(0)
     return buf.read()
-
+def scan_medicine_photo(image_bytes: bytes, mime_type: str) -> str:
+    res = ai_client.models.generate_content(
+        model=MODEL_ID,
+        contents=[
+            types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
+            "Extract all visible medicine names, strengths (e.g. 500mg), and dosage instructions from this medicine strip or prescription photo. Return a short, clean bulleted list in English. If unreadable, say 'Unable to read clearly.'",
+        ],
+    )
+    return res.text.strip()
 # --- SESSION STATE ---
 for key, default in [
     ("p_step", "setup"),
@@ -229,7 +237,29 @@ if view == "1. Patient Check-In":
         for msg in st.session_state.p_messages:
             with st.chat_message("assistant" if msg["role"] == "model" else "user"):
                 st.write(msg["text"])
+        for msg in st.session_state.p_messages:
+            with st.chat_message("assistant" if msg["role"] == "model" else "user"):
+                st.write(msg["text"])
 
+        # Optional: Medicine Strip / Old Prescription Photo Scanner
+        with st.expander("📷 Scan Current Medicines or Old Prescription (Optional)"):
+            med_photo = st.file_uploader(
+                "Upload or take a photo of your tablets / prescription",
+                type=["jpg", "jpeg", "png"],
+                key=f"photo_{len(st.session_state.p_messages)}",
+            )
+            if med_photo is not None and st.button("Extract Medicine Names"):
+                with st.spinner("Reading medicine photo..."):
+                    extracted = scan_medicine_photo(med_photo.getvalue(), med_photo.type)
+                st.session_state.p_messages.append({
+                    "role": "user",
+                    "text": f"[Scanned Medicine Photo]:\n{extracted}",
+                })
+                st.success("Medicines added to your check-in!")
+                st.rerun()
+
+        # Play audio for the latest AI question
+        last_msg = st.session_state.p_messages[-1]
         # Play audio for the latest AI question
         last_msg = st.session_state.p_messages[-1]
         if last_msg["role"] == "model":
@@ -495,3 +525,4 @@ elif view == "3. Patient Take-Home Slip":
             st.audio(text_to_speech(full_speech, rec["patient_language"]), format="audio/mp3")
 
     st.caption("Tip: Press Ctrl+P (or Share → Print on mobile) to print or save this slip as a PDF.")
+    
