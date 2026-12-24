@@ -1,5 +1,6 @@
 import hmac
 import io
+import ui
 from safeguards import ALERT, escalated, valid_pin, warning_sign
 import json
 import time
@@ -255,8 +256,10 @@ def require_staff():
         st.warning("Too many attempts. Try again in one minute.")
         st.stop()
     with st.form("staff", clear_on_submit=True):
+        st.subheader("Staff sign-in")
+        st.caption("Enter your clinic PIN to access patient records.")
         pin = st.text_input("Enter Doctor PIN", type="password", max_chars=16)
-        if st.form_submit_button("Unlock Dashboard"):
+        if st.form_submit_button("Unlock Dashboard", type="primary", use_container_width=True):
             if hmac.compare_digest(pin.encode(), DOCTOR_PIN.encode()):
                 st.session_state.doctor_until = time.monotonic() + 900
                 st.session_state.failures = 0
@@ -277,52 +280,57 @@ def reset_patient():
 
 
 # --- NAVIGATION ---
-st.sidebar.title("🩺 Medica AI")
-view = st.sidebar.radio("Switch View", ["1. Patient Check-In", "2. Doctor Dashboard", "3. Patient Take-Home Slip"])
+view = ui.navigation()
 
-if view == "1. Patient Check-In":
+if view == "Check-in":
     lock_staff()
-elif staff_active() and st.sidebar.button("Lock staff access"):
+elif staff_active() and st.button("Lock staff access"):
     lock_staff()
     st.rerun()
 
-if st.session_state.slip_id is not None and st.sidebar.button("End patient session"):
+if st.session_state.slip_id is not None and st.button("End patient session"):
     reset_patient()
 
 # ==========================================
 # VIEW 1: PATIENT CHECK-IN
 # ==========================================
-if view == "1. Patient Check-In":
-    st.title("Patient Pre-Consultation Check-In")
-
-    if st.session_state.p_step == "setup":
-        lang_code = st.selectbox(
-            "Select Your Language / भाषा / மொழி / భాష / ഭാഷ",
-            options=list(LANGUAGES.keys()),
-            format_func=lambda k: LANGUAGES[k]["label"],
-        )
-        col1, col2 = st.columns(2)
-        p_name = col1.text_input("Patient Name (Optional)")
-        p_phone = col2.text_input("Phone Number (Optional)")
-
-        col3, col4, col5 = st.columns(3)
-        age = col3.number_input("Age", min_value=0, max_value=120, value=30)
-        gender = col4.selectbox("Gender", ["Female", "Male", "Other"])
-        preg = col5.selectbox(
-            "Pregnancy / Breastfeeding",
-            ["Not applicable", "No", "Yes", "Unknown"] if gender == "Female" else ["Not applicable"],
-        )
-        if st.button("Emergency / Help now"):
-            st.session_state.p_lang = lang_code
-            st.session_state.p_step = "help"
-            st.rerun()
-        consent = st.checkbox(
-            "I agree to share my check-in with the clinic and store it in Supabase. "
-            "Gemini processes symptoms, profile, recordings and uploaded photos. "
-            "Google text-to-speech processes text I choose to hear."
-        )
-
-        if st.button("Start Check-In", type="primary", disabled=not consent):
+if view == "Check-in":
+    step = st.session_state.p_step
+    if step == "setup":
+        ui.banner("Patient check-in", "Welcome to Medica AI", "Tell us a little about yourself before you meet your doctor.")
+        ui.progress(1)
+        with st.container(key="panel_details"):
+            title, help_area = st.columns([2, 1], vertical_alignment="center")
+            title.subheader("Your details")
+            with help_area:
+                help_now = st.button("Emergency / Help now", key="help", icon=":material/emergency:", use_container_width=True)
+            lang_code = st.selectbox(
+                "Preferred language  /  भाषा  /  மொழி  /  భాష  /  ഭാഷ",
+                options=list(LANGUAGES.keys()),
+                format_func=lambda k: LANGUAGES[k]["label"],
+            )
+            if help_now:
+                st.session_state.p_lang = lang_code
+                st.session_state.p_step = "help"
+                st.rerun()
+            col1, col2 = st.columns(2)
+            p_name = col1.text_input("Name (optional)", placeholder="Your full name")
+            p_phone = col2.text_input("Phone (optional)", placeholder="Your phone number")
+            col3, col4, col5 = st.columns(3)
+            age = col3.number_input("Age", min_value=0, max_value=120, value=30)
+            gender = col4.selectbox("Gender", ["Female", "Male", "Other"])
+            preg = col5.selectbox(
+                "Pregnancy or breastfeeding",
+                ["Not applicable", "No", "Yes", "Unknown"] if gender == "Female" else ["Not applicable"],
+            )
+            consent = st.checkbox(
+                "I agree to share my check-in with the clinic and store it in Supabase. "
+                "Gemini processes symptoms, profile, recordings and uploaded photos. "
+                "Google text-to-speech processes text I choose to hear."
+            )
+            start = st.button("Start Check-In", type="primary", disabled=not consent,
+                              use_container_width=True, icon=":material/arrow_forward:")
+        if start:
             st.session_state.p_lang = lang_code
             st.session_state.p_name = p_name or "Walk-in Patient"
             st.session_state.p_phone = p_phone
@@ -339,12 +347,14 @@ if view == "1. Patient Check-In":
             reset_patient()
 
     elif st.session_state.p_step == "chat":
+        ui.progress(2)
+        st.subheader("Tell us how you feel")
         st.caption(f"Active Language: **{LANGUAGES[st.session_state.p_lang]['label']}**")
         if st.session_state.p_red_flag:
             st.error(ALERT[st.session_state.p_lang])
             play_speech(ALERT[st.session_state.p_lang], st.session_state.p_lang,
                         "alert", "🔊 Listen to alert", st.session_state.get("read_replies", False))
-        elif st.button("Emergency / Help now"):
+        elif st.button("Emergency / Help now", key="help", icon=":material/emergency:"):
             st.session_state.p_red_flag = True
             st.rerun()
 
@@ -456,7 +466,8 @@ if view == "1. Patient Check-In":
             reset_patient()
 
     elif st.session_state.p_step == "done":
-        st.success("✅ Your details have been sent to the doctor!")
+        ui.progress(3)
+        st.success("Your details have been sent to the doctor!")
         st.metric("Your Clinic Token Number", st.session_state.p_token)
         if st.session_state.p_red_flag:
             st.error(ALERT[st.session_state.p_lang])
@@ -468,8 +479,8 @@ if view == "1. Patient Check-In":
 # ==========================================
 # VIEW 2: DOCTOR DASHBOARD
 # ==========================================
-elif view == "2. Doctor Dashboard":
-    st.title("Doctor Dashboard")
+elif view == "Doctor":
+    ui.banner("Clinical workspace", "Doctor dashboard", "Review patient histories, record vitals and prepare prescriptions.")
 
     require_staff()
     columns = "id,token_number,patient_name,status,patient_language,doctor_language,vitals,clinical_summary,transcript,demographics,red_flag_detected,lab_tests"
@@ -478,7 +489,7 @@ elif view == "2. Doctor Dashboard":
     records = res.data or []
     records.sort(key=lambda r: not escalated(r.get("red_flag_detected"), r.get("clinical_summary") or {}))
     if not records:
-        st.info("No patient records yet. Complete a check-in in View 1 first.")
+        st.info("No patients have checked in yet.")
         st.stop()
 
     selected = st.selectbox(
@@ -491,132 +502,136 @@ elif view == "2. Doctor Dashboard":
         st.session_state.rx_patient = selected["id"]
         st.session_state.rx_list = []
 
-    # Nurse Vitals Strip
-    st.subheader("Nurse Vitals Strip")
-    v = selected.get("vitals") or {}
-    vc1, vc2, vc3, vc4, vc5 = st.columns(5)
-    bp = vc1.text_input("BP (mmHg)", value=v.get("bp", ""))
-    temp = vc2.text_input("Temp (°F)", value=v.get("temp", ""))
-    pulse = vc3.text_input("Pulse (bpm)", value=v.get("pulse", ""))
-    spo2 = vc4.text_input("SpO₂ (%)", value=v.get("spo2", ""))
-    weight = vc5.text_input("Weight (kg)", value=v.get("weight", ""))
-    if st.button("Save Vitals"):
-        supabase.table("consultations").update({
-            "vitals": {"bp": bp, "temp": temp, "pulse": pulse, "spo2": spo2, "weight": weight}
-        }).eq("id", selected["id"]).execute()
-        st.success("Vitals saved.")
-
-    st.divider()
-
-    # Clinical Brief + Re-Translate
-    col_l, col_r = st.columns([3, 1])
-    col_l.subheader("15-Second Structured Clinical Brief")
-    doc_lang = col_r.selectbox(
-        "Doctor Language",
-        options=list(LANGUAGES.keys()),
-        index=list(LANGUAGES.keys()).index(selected.get("doctor_language", "en-IN")),
-        format_func=lambda k: LANGUAGES[k]["name"],
-    )
-    if col_r.button("Re-Translate Brief"):
-        with st.spinner("Translating brief..."):
-            new_brief = generate_doctor_brief(
-                selected["transcript"], selected["patient_language"], doc_lang, selected.get("demographics") or {}
-            )
+    # Vital signs
+    with st.container(key="panel_vitals"):
+        st.subheader("Vital signs")
+        v = selected.get("vitals") or {}
+        vc1, vc2, vc3, vc4, vc5 = st.columns(5)
+        bp = vc1.text_input("BP (mmHg)", value=v.get("bp", ""))
+        temp = vc2.text_input("Temp (°F)", value=v.get("temp", ""))
+        pulse = vc3.text_input("Pulse (bpm)", value=v.get("pulse", ""))
+        spo2 = vc4.text_input("SpO₂ (%)", value=v.get("spo2", ""))
+        weight = vc5.text_input("Weight (kg)", value=v.get("weight", ""))
+        if st.button("Save Vitals"):
             supabase.table("consultations").update({
-                "doctor_language": doc_lang, "clinical_summary": new_brief,
-                "red_flag_detected": escalated(selected.get("red_flag_detected"), new_brief)
-                    or escalated(False, selected.get("clinical_summary") or {}),
+                "vitals": {"bp": bp, "temp": temp, "pulse": pulse, "spo2": spo2, "weight": weight}
             }).eq("id", selected["id"]).execute()
-            st.rerun()
+            st.success("Vitals saved.")
 
-    brief = selected.get("clinical_summary") or {}
-    if escalated(selected.get("red_flag_detected"), brief):
-        st.error("🚨 Immediate staff review required. " + ", ".join(brief.get("red_flags", [])))
-    if brief and "chief_complaint" not in brief:
-        st.warning("Intake interrupted. History and allergies are unverified. Review the transcript with the patient.")
-        st.json(selected.get("transcript", []))
-    elif brief:
-        urgency = brief.get("urgency_flag", "ROUTINE")
-        if not escalated(selected.get("red_flag_detected"), brief):
-            st.info(f"**Urgency:** {urgency} | **Demographics:** {brief.get('patient_demographics_line', '')}")
 
-        st.markdown(f"### Chief Complaint: {brief.get('chief_complaint', '')}")
-        c1, c2 = st.columns(2)
-        with c1:
-            st.markdown("**History of Present Illness (HPI):**")
-            for b in brief.get("hpi_bullets", []):
-                st.markdown(f"- {b}")
-            st.markdown("**Pertinent Negatives:** " + (", ".join(brief.get("pertinent_negatives", [])) or "None"))
-        with c2:
-            st.markdown("**Chronic Conditions:** " + (", ".join(brief.get("chronic_conditions", [])) or "None"))
-            st.markdown("**Current Medications:** " + (", ".join(brief.get("current_medications", [])) or "None"))
-            allergies = brief.get("allergies", [])
-            if allergies:
-                st.warning("**Allergies:** " + ", ".join(allergies))
-            else:
-                st.markdown("**Allergies:** None reported")
+    with st.container(key="panel_summary"):
+        # Clinical Brief + Re-Translate
+        col_l, col_r = st.columns([3, 1])
+        col_l.subheader("Clinical summary")
+        doc_lang = col_r.selectbox(
+            "Doctor Language",
+            options=list(LANGUAGES.keys()),
+            index=list(LANGUAGES.keys()).index(selected.get("doctor_language", "en-IN")),
+            format_func=lambda k: LANGUAGES[k]["name"],
+        )
+        if col_r.button("Re-Translate Brief"):
+            with st.spinner("Translating brief..."):
+                new_brief = generate_doctor_brief(
+                    selected["transcript"], selected["patient_language"], doc_lang, selected.get("demographics") or {}
+                )
+                supabase.table("consultations").update({
+                    "doctor_language": doc_lang, "clinical_summary": new_brief,
+                    "red_flag_detected": escalated(selected.get("red_flag_detected"), new_brief)
+                        or escalated(False, selected.get("clinical_summary") or {}),
+                }).eq("id", selected["id"]).execute()
+                st.rerun()
 
-        with st.expander("View Original Transcript & Quotes"):
-            for q in brief.get("notable_quotes", []):
-                st.markdown(f"> *{q.get('original')}* → {q.get('translated')}")
+        brief = selected.get("clinical_summary") or {}
+        if escalated(selected.get("red_flag_detected"), brief):
+            st.error("🚨 Immediate staff review required. " + ", ".join(brief.get("red_flags", [])))
+        if brief and "chief_complaint" not in brief:
+            st.warning("Intake interrupted. History and allergies are unverified. Review the transcript with the patient.")
             st.json(selected.get("transcript", []))
+        elif brief:
+            urgency = brief.get("urgency_flag", "ROUTINE")
+            if not escalated(selected.get("red_flag_detected"), brief):
+                st.info(f"**Urgency:** {urgency} | **Demographics:** {brief.get('patient_demographics_line', '')}")
+
+            st.markdown(f"### Chief Complaint: {brief.get('chief_complaint', '')}")
+            c1, c2 = st.columns(2)
+            with c1:
+                st.markdown("**History of Present Illness (HPI):**")
+                for b in brief.get("hpi_bullets", []):
+                    st.markdown(f"- {b}")
+                st.markdown("**Pertinent Negatives:** " + (", ".join(brief.get("pertinent_negatives", [])) or "None"))
+            with c2:
+                st.markdown("**Chronic Conditions:** " + (", ".join(brief.get("chronic_conditions", [])) or "None"))
+                st.markdown("**Current Medications:** " + (", ".join(brief.get("current_medications", [])) or "None"))
+                allergies = brief.get("allergies", [])
+                if allergies:
+                    st.warning("**Allergies:** " + ", ".join(allergies))
+                else:
+                    st.markdown("**Allergies:** None reported")
+
+            with st.expander("View Original Transcript & Quotes"):
+                for q in brief.get("notable_quotes", []):
+                    st.markdown(f"> *{q.get('original')}* → {q.get('translated')}")
+                st.json(selected.get("transcript", []))
+
 
     st.divider()
 
     # Prescription Builder
-    st.subheader("Post-Consultation Prescription & Lab Orders")
-    labs = st.multiselect(
-        "Recommended Lab Tests",
-        ["CBC", "Fasting Blood Sugar", "HbA1c", "Dengue NS1", "Thyroid Profile", "Urine Routine", "ECG", "Chest X-Ray"],
-        default=selected.get("lab_tests") or [],
-    )
+    with st.container(key="panel_orders"):
+        st.subheader("Prescription and lab orders")
+        labs = st.multiselect(
+            "Recommended Lab Tests",
+            ["CBC", "Fasting Blood Sugar", "HbA1c", "Dengue NS1", "Thyroid Profile", "Urine Routine", "ECG", "Chest X-Ray"],
+            default=selected.get("lab_tests") or [],
+        )
 
-    m1, m2, m3, m4 = st.columns([3, 2, 2, 1])
-    med_name = m1.text_input("Medicine Name & Strength (e.g. Paracetamol 500mg)")
-    med_sched = m2.selectbox("Schedule", ["1-0-1", "1-1-1", "0-0-1", "1-0-0", "SOS (As needed)"])
-    med_timing = m3.selectbox("Meal Timing", ["After food", "Before food", "Anytime"])
-    med_days = m4.number_input("Days", min_value=1, max_value=90, value=3)
+        m1, m2, m3, m4 = st.columns([3, 2, 2, 1])
+        med_name = m1.text_input("Medicine Name & Strength (e.g. Paracetamol 500mg)")
+        med_sched = m2.selectbox("Schedule", ["1-0-1", "1-1-1", "0-0-1", "1-0-0", "SOS (As needed)"])
+        med_timing = m3.selectbox("Meal Timing", ["After food", "Before food", "Anytime"])
+        med_days = m4.number_input("Days", min_value=1, max_value=90, value=3)
 
-    # Allergy Guardrail
-    patient_allergies = [a.lower() for a in brief.get("allergies", [])]
-    if med_name and any(a in med_name.lower() for a in patient_allergies if a and a != "none"):
-        st.error(f"⚠️ ALLERGY ALERT: Patient reported allergy matching '{med_name}'!")
+        # Allergy Guardrail
+        patient_allergies = [a.lower() for a in brief.get("allergies", [])]
+        if med_name and any(a in med_name.lower() for a in patient_allergies if a and a != "none"):
+            st.error(f"⚠️ ALLERGY ALERT: Patient reported allergy matching '{med_name}'!")
 
-    if st.button("+ Add Medicine") and med_name:
-        st.session_state.rx_list.append({
-            "name": med_name, "schedule": med_sched, "timing": med_timing, "days": med_days
-        })
+        if st.button("+ Add Medicine") and med_name:
+            st.session_state.rx_list.append({
+                "name": med_name, "schedule": med_sched, "timing": med_timing, "days": med_days
+            })
 
-    if st.session_state.rx_list:
-        st.table(st.session_state.rx_list)
-        if st.button("Clear Medicine List"):
-            st.session_state.rx_list = []
-            st.rerun()
+        if st.session_state.rx_list:
+            st.table(st.session_state.rx_list)
+            if st.button("Clear Medicine List"):
+                st.session_state.rx_list = []
+                st.rerun()
 
-    follow_up = st.text_input("Follow-up Advice", value="Return in 3 days if symptoms persist.")
+        follow_up = st.text_input("Follow-up Advice", value="Return in 3 days if symptoms persist.")
 
-    if st.button("Approve, Translate & Save Prescription", type="primary"):
-        with st.spinner("Translating prescription into patient's native language..."):
-            translated_rx = translate_prescription(st.session_state.rx_list, follow_up, selected["patient_language"])
-            final_rx = {
-                "medicines_english": st.session_state.rx_list,
-                "follow_up_english": follow_up,
-                "translated": translated_rx,
-                "approved": True,
-            }
-            supabase.table("consultations").update({
-                "lab_tests": labs,
-                "prescription": final_rx,
-                "status": "COMPLETED",
-            }).eq("id", selected["id"]).execute()
-            st.session_state.rx_list = []
-            st.success("Prescription finalized! Open '3. Patient Take-Home Slip' to view or print.")
+        if st.button("Approve, Translate & Save Prescription", type="primary"):
+            with st.spinner("Translating prescription into patient's native language..."):
+                translated_rx = translate_prescription(st.session_state.rx_list, follow_up, selected["patient_language"])
+                final_rx = {
+                    "medicines_english": st.session_state.rx_list,
+                    "follow_up_english": follow_up,
+                    "translated": translated_rx,
+                    "approved": True,
+                }
+                supabase.table("consultations").update({
+                    "lab_tests": labs,
+                    "prescription": final_rx,
+                    "status": "COMPLETED",
+                }).eq("id", selected["id"]).execute()
+                st.session_state.rx_list = []
+                st.success("Prescription finalized! Open 'Take-home slip' to view or print.")
+
 
 # ==========================================
 # VIEW 3: DUAL-LANGUAGE TAKE-HOME SLIP
 # ==========================================
-elif view == "3. Patient Take-Home Slip":
-    st.title("Dual-Language Patient Take-Home Slip")
+elif view == "My slip":
+    ui.banner("After your visit", "Take-home slip", "Review your medicines, tests and follow-up instructions.")
     own_id = st.session_state.slip_id
     if own_id is None:
         require_staff()
@@ -628,7 +643,7 @@ elif view == "3. Patient Take-Home Slip":
     res = query.order("created_at", desc=True).limit(20).execute()
     completed = res.data or []
     if not completed:
-        st.info("No finalized prescriptions yet. Approve a prescription in the Doctor Dashboard first.")
+        st.info("No slip is available yet. Check again after the doctor approves your prescription.")
         st.stop()
 
     rec = st.selectbox(
@@ -641,26 +656,28 @@ elif view == "3. Patient Take-Home Slip":
     translated = rx.get("translated") or {}
     p_lang_label = LANGUAGES.get(rec["patient_language"], {}).get("label", rec["patient_language"])
 
-    st.markdown(f"### 🩺 Medica AI Clinic — Token **T-{100 + rec['token_number']}**")
-    st.markdown(f"**Patient:** {rec['patient_name']} | **Language:** {p_lang_label}")
+    with st.container(key="panel_slip"):
+        st.markdown(f"### Medica AI  ·  Token **T-{100 + rec['token_number']}**")
+        st.markdown(f"**Patient:** {rec['patient_name']} | **Language:** {p_lang_label}")
 
-    if rec.get("vitals"):
-        v = rec["vitals"]
-        st.caption(f"Vitals — BP: {v.get('bp')} | Temp: {v.get('temp')}°F | Pulse: {v.get('pulse')} | SpO₂: {v.get('spo2')}%")
+        if rec.get("vitals"):
+            v = rec["vitals"]
+            st.caption(f"Vitals — BP: {v.get('bp')} | Temp: {v.get('temp')}°F | Pulse: {v.get('pulse')} | SpO₂: {v.get('spo2')}%")
 
-    st.divider()
-    st.subheader("Medicines (English for Pharmacist + Native Instructions for Patient)")
-    for item in translated.get("medicines", []):
-        st.markdown(f"**💊 {item.get('medicine_name_english')}**")
-        st.info(item.get("patient_instruction_native"))
+        st.divider()
+        st.subheader("Medicines and instructions")
+        for item in translated.get("medicines", []):
+            st.markdown(f"**{item.get('medicine_name_english')}**")
+            st.info(item.get("patient_instruction_native"))
 
-    if rec.get("lab_tests"):
-        st.subheader("Recommended Lab Tests")
-        st.write(", ".join(rec["lab_tests"]))
+        if rec.get("lab_tests"):
+            st.subheader("Recommended Lab Tests")
+            st.write(", ".join(rec["lab_tests"]))
 
-    st.subheader("Follow-Up Advice")
-    st.write(f"**English:** {rx.get('follow_up_english', '')}")
-    st.success(f"**{p_lang_label}:** {translated.get('follow_up_native', '')}")
+        st.subheader("Follow-Up Advice")
+        st.write(f"**English:** {rx.get('follow_up_english', '')}")
+        st.success(f"**{p_lang_label}:** {translated.get('follow_up_native', '')}")
+
 
     spoken_parts = [
         f"{m.get('medicine_name_english')}. {m.get('patient_instruction_native')}"

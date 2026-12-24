@@ -1,0 +1,72 @@
+.stApp {background:#f4f8f8;color:#153e40}
+[data-testid="stHeader"] {background:transparent;height:2.2rem}
+.stMainBlockContainer {max-width:1100px;padding:2.6rem 2rem 4rem}
+.st-key-navbar {padding-bottom:7px}
+.brand {display:flex;align-items:center;font-size:26px;font-weight:780;letter-spacing:-1px;gap:6px}
+.brand span {display:grid;place-items:center;background:#00796c;color:white;width:39px;height:39px;border-radius:13px;font:26px Arial;margin-right:6px}
+.brand em {font-style:normal;color:#008272;font-weight:500}
+.st-key-navbar [role=radiogroup] {display:flex;justify-content:flex-end;gap:6px}
+.st-key-navbar [role=radiogroup] label {margin:0;padding:10px 17px;border-radius:24px;color:#466465}
+.st-key-navbar [role=radiogroup] label>div:first-child {position:absolute;opacity:0}
+.st-key-navbar [role=radiogroup] label p {font-weight:600}
+.st-key-navbar label:hover {background:#e6efef}
+.st-key-navbar label:has(input:checked) {color:#00675d;background:#d5efe9}
+.st-key-navbar label:focus-within {outline:2px solid #00796c}
+.hero {border-radius:22px;padding:30px 4%;background:#dbf4ed url(data:image/svg+xml;base64,CLINIC_ART) right bottom / auto 100% no-repeat}
+.hero strong {font-size:12px;color:#00695f;letter-spacing:1.8px;text-transform:uppercase}
+.hero h1 {font-size:clamp(30px,3.5vw,42px);padding:7px 0;line-height:1.17;letter-spacing:-1.5px;color:#103f40}
+.hero p {margin:0;color:#355d5c;max-width:49%;line-height:1.45}
+.progress,.progress div,.progress b {display:flex;align-items:center;justify-content:center}
+.progress {gap:24px;padding:8px 0}
+.progress div {font-size:14px;font-weight:600;color:#577173;gap:9px}
+.progress div+div:before {content:"";width:6vw;height:1px;background:#c4d9d6;margin-right:15px}
+.progress b {width:28px;height:28px;background:#e1ebeb;border-radius:50%}
+.progress .current,.progress .past {color:#006d62}
+.current b,.past b {background:#00796c;color:#fff}
+[class*="st-key-panel"],[data-testid="stForm"],[data-testid="stChatMessage"],[data-testid="stMetric"] {background:white;border:1px solid #dce8e7;padding:24px 28px;border-radius:19px;box-shadow:0 5px 14px #174e5010}
+[data-testid="stForm"] {max-width:520px;margin:12px auto}
+.stApp h2,.stApp h3 {letter-spacing:-.5px;font-size:22px;padding-top:0}
+.stApp [data-baseweb="input"],.stApp [data-baseweb="select"]>div,.stApp [data-testid="stNumberInputContainer"] {background:#f6f9f9;border-radius:11px;border-color:#d5e3e2;min-height:44px}
+.stApp [data-testid="stWidgetLabel"] p {font-weight:550}
+.stApp button[kind] {border-radius:11px;font-weight:600;min-height:43px}
+.stApp button[kind="primary"]:disabled {color:#435e60;background:#e0eaea;border-color:#dae6e6}
+.st-key-help button {background:#fff5f1;border-color:#f2cfc1;color:#a43723}
+.st-key-help button:hover {background:#ffeae3;color:#842110}
+.stApp [data-testid="stAlertContainer"] {border-radius:13px}
+.stApp [data-testid="stExpander"] {background:white;border-radius:14px}
+.stApp [data-testid="stChatMessage"] {padding:16px}
+.stApp [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {background:#e1f4ef}
+@media(max-width:950px){.hero {background-size:49% auto}.hero h1 {font-size:30px}.st-key-navbar [role=radiogroup] label{padding:9px}}
+@media(max-width:740px){
+.stMainBlockContainer {padding:2.6rem 14px 3rem}
+.st-key-navbar [data-testid="stHorizontalBlock"] {flex-direction:column;gap:10px}
+.st-key-navbar [data-testid="stColumn"] {width:100%;flex:1 1 100%}
+.brand {justify-content:center;font-size:23px}
+.st-key-navbar [role=radiogroup] {justify-content:center;gap:0;flex-wrap:nowrap}
+.st-key-navbar [role=radiogroup] label {padding:8px 6px;text-align:center;flex:1;justify-content:center}
+.st-key-navbar [role=radiogroup] label p {font-size:12px;line-height:1.2}
+.hero {background-size:54% auto;padding:16px 18px 22px;border-radius:16px}
+.hero h1 {font-size:26px;letter-spacing:-1px}
+.hero p {font-size:14px;max-width:56%}
+.hero strong {font-size:10px}
+.progress {gap:10px;padding:0;justify-content:space-between}
+.progress div {gap:4px;font-size:12px}
+.progress div+div:before {display:none}
+.progress b {width:21px;height:21px}
+[class*="st-key-panel"],[data-testid="stForm"] {padding:16px}
+}
+@media print {
+.st-key-navbar,.hero,header,button,audio,[data-testid="stSelectbox"],[data-testid="stToolbar"] {display:none!important}
+.stApp,.stMain {background:white;overflow:visible;height:auto}
+}
+.hero h1 {margin:10px 0!important;padding:0!important}
+.hero {background-size:min(52%, 510px) auto}
+.st-key-navbar [role=radiogroup] label {min-width:95px;justify-content:center}
+@media(max-width:740px){
+.hero {background-size:50% auto}
+.st-key-navbar [role=radiogroup] label {min-width:0}
+}
+.st-key-navbar [data-testid="stRadio"],.st-key-navbar [role=radiogroup],.st-key-navbar [data-testid="stElementContainer"] {width:100%!important}
+.st-key-navbar label>span+div:not(:has(p)) {display:none}
+.st-key-navbar [data-testid="stRadioOption"] {margin:0!important}
+@media(min-width:741px){.st-key-navbar [data-testid="stColumn"]:last-child [data-testid="stVerticalBlock"] {align-items:flex-end}}
