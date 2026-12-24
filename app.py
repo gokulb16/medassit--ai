@@ -163,11 +163,44 @@ def transcribe_audio(audio_bytes: bytes, lang_code: str) -> str:
     return res.text.strip()
 
 def text_to_speech(text: str, lang_code: str) -> bytes:
-    tts = gTTS(text=text, lang=GTTS_LANG.get(lang_code, "en"), slow=False)
+    tts = gTTS(text=text, lang=GTTS_LANG.get(lang_code, "en"), slow=False, timeout=(3, 8))
     buf = io.BytesIO()
     tts.write_to_fp(buf)
     buf.seek(0)
     return buf.read()
+
+
+def play_speech(text, lang, scope, label, automatic=False):
+    # Keep only one clip in this session. Never share speech across patients.
+    key = (scope, lang, text)
+    if st.session_state.get("clip_key") != key:
+        st.session_state.clip_key = key
+        st.session_state.clip = None
+        st.session_state.clip_failed = False
+
+    failed = st.session_state.clip_failed
+    start = False
+    if st.session_state.clip is None:
+        if (automatic and not failed) or st.button("Retry audio" if failed else label):
+            try:
+                with st.spinner("Preparing audio..."):
+                    audio = text_to_speech(text, lang)
+                    if not audio:
+                        raise ValueError("Empty response")
+                st.session_state.clip = audio
+                st.session_state.clip_failed = False
+                start = True
+            except Exception:
+                st.session_state.clip_failed = True
+                if not failed:
+                    st.rerun()
+        if st.session_state.clip_failed:
+            st.warning("Audio unavailable. Read the text above or retry audio.")
+    if st.session_state.clip:
+        st.audio(st.session_state.clip, format="audio/mpeg", autoplay=start)
+        st.caption("If you hear nothing, press ▶ on the player.")
+
+
 def scan_medicine_photo(image_bytes: bytes, mime_type: str) -> str:
     res = ai_client.models.generate_content(
         model=MODEL_ID,
@@ -198,6 +231,10 @@ for key, default in [
         st.session_state[key] = default
 
 def lock_staff():
+    if st.session_state.doctor_until:
+        st.session_state.pop("clip", None)
+        st.session_state.pop("clip_key", None)
+        st.session_state.pop("clip_failed", None)
     st.session_state.doctor_until = 0
     st.session_state.rx_list = []
     st.session_state.pop("rx_patient", None)
@@ -233,7 +270,7 @@ def require_staff():
 
 
 def reset_patient():
-    for key in ("p_name", "p_phone", "p_demo", "p_token", "p_messages",
+    for key in ("clip", "clip_key", "clip_failed", "read_replies", "p_name", "p_phone", "p_demo", "p_token", "p_messages",
                 "p_red_flag", "pending_brief", "slip_id", "p_step", "p_lang"):
         st.session_state.pop(key, None)
     st.rerun()
@@ -305,6 +342,8 @@ if view == "1. Patient Check-In":
         st.caption(f"Active Language: **{LANGUAGES[st.session_state.p_lang]['label']}**")
         if st.session_state.p_red_flag:
             st.error(ALERT[st.session_state.p_lang])
+            play_speech(ALERT[st.session_state.p_lang], st.session_state.p_lang,
+                        "alert", "🔊 Listen to alert", st.session_state.get("read_replies", False))
         elif st.button("Emergency / Help now"):
             st.session_state.p_red_flag = True
             st.rerun()
@@ -333,11 +372,13 @@ if view == "1. Patient Check-In":
                     st.rerun()
 
 
-            # Play audio for the latest AI question
-            last_msg = st.session_state.p_messages[-1]
-            if last_msg["role"] == "model":
-                if st.button("🔊 Listen to Question"):
-                    st.audio(text_to_speech(last_msg["text"], st.session_state.p_lang), format="audio/mp3")
+            automatic = st.toggle(
+                "Read replies aloud", key="read_replies",
+                help="Send each new assistant reply to Google text-to-speech for playback."
+            )
+            index = max(i for i, msg in enumerate(st.session_state.p_messages) if msg["role"] == "model")
+            play_speech(st.session_state.p_messages[index]["text"], st.session_state.p_lang,
+                        ("reply", index), "🔊 Listen to reply", automatic)
 
             # Voice input (resets automatically after each turn)
             audio_input = st.audio_input(
@@ -621,15 +662,15 @@ elif view == "3. Patient Take-Home Slip":
     st.write(f"**English:** {rx.get('follow_up_english', '')}")
     st.success(f"**{p_lang_label}:** {translated.get('follow_up_native', '')}")
 
-    if st.button("🔊 Listen to Full Prescription Instructions"):
-        spoken_parts = [
-            f"{m.get('medicine_name_english')}. {m.get('patient_instruction_native')}"
-            for m in translated.get("medicines", [])
-        ]
-        if translated.get("follow_up_native"):
-            spoken_parts.append(translated["follow_up_native"])
-        full_speech = " . ".join(spoken_parts)
-        with st.spinner("Generating audio..."):
-            st.audio(text_to_speech(full_speech, rec["patient_language"]), format="audio/mp3")
+    spoken_parts = [
+        f"{m.get('medicine_name_english')}. {m.get('patient_instruction_native')}"
+        for m in translated.get("medicines", [])
+    ]
+    if translated.get("follow_up_native"):
+        spoken_parts.append(translated["follow_up_native"])
+    full_speech = " . ".join(spoken_parts)
+    if full_speech.strip():
+        play_speech(full_speech, rec["patient_language"], ("slip", rec["token_number"]),
+                    "🔊 Listen to Full Prescription Instructions")
 
     st.caption("Tip: Press Ctrl+P (or Share → Print on mobile) to print or save this slip as a PDF.")

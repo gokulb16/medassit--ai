@@ -2,4 +2,4 @@ streamlit>=1.40
 google-genai
 supabase>=2.34.3,<3
 pydantic>=2,<3
-gtts
+gtts>=2.5.1
