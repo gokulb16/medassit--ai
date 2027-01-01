@@ -6,7 +6,7 @@ Use synthetic data until the clinic has reviewed the workflow, translations, per
     python -m unittest -v
     streamlit run app.py
 
-Keep GEMINI_API_KEY, SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Streamlit Secrets. GEMINI_MODEL remains optional. Set DOCTOR_PIN to a randomly generated quoted string of 8–16 digits. Missing or invalid values disable staff access. After five failures this session pauses login for one minute. Access expires after 15 minutes on the next interaction. Lock before leaving the screen. A shared PIN and session limits cannot provide staff identities, audit trails or cross-session rate limits. Use individual accounts and centralized throttling before production.
+Keep GEMINI_API_KEY, SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Streamlit Secrets. GEMINI_MODEL remains optional. Demo PIN is synthetic-only. In connected mode, use individual Supabase Auth accounts, a separate public API key, and the explicit staff UUID allowlist. Missing configuration disables live staff access. After five failures this session pauses login for one minute. Access expires after 15 minutes on the next interaction. Lock before leaving the screen. Session limits alone are not centralized throttling. Verify provider rate limits and stronger authentication policies before production.
 
 ## Patient data
 
@@ -41,8 +41,18 @@ Voice transcripts must be reviewed; a possible emergency in the unconfirmed tran
 
 Translations are draft-only until a staff reviewer checks the original medicine details, names, dosage, duration, clinical context and native-language content. The software validates list completeness and medicine name agreement but cannot validate dosage translation, medical correctness or reviewer credentials. All prescribing remains the clinician's responsibility. Previously approved legacy slips may lack these new checks.
 
-Suggested staging check: verify consultations has id, token_number, created_at, patient_name, patient_phone, demographics, patient_language, doctor_language, consent_given, status, red_flag_detected, transcript, clinical_summary, vitals, lab_tests, prescription. Inspect column types/defaults and indexes. The optional SQL template is unexecuted; service_role can bypass RLS. Shared PIN and single-clinic service account remain prototype limitations.
+Suggested staging check: verify consultations has id, token_number, created_at, patient_name, patient_phone, demographics, patient_language, doctor_language, consent_given, status, red_flag_detected, transcript, clinical_summary, vitals, lab_tests, prescription. Inspect column types/defaults and indexes. The optional SQL template is unexecuted; service_role can bypass RLS. The single-clinic service role remains a prototype limitation; never share a deployment across unisolated clinics.
 
 Official navigation resources: https://hem.nha.gov.in/search (empanelled facility search); https://pmjay.gov.in/ (scheme information). Confirm capacity, cost and eligibility directly. Emergency number source: https://mha.gov.in/nirbhayaerss-section. This app does not book, dispatch, monitor or verify current facility capacity.
 
-Before pilot: obtain clinician and language review, replace shared PIN with audited individual identity and authorization, define retention and consent, perform independent privacy and clinical safety assessment, conduct low-bandwidth and assistive technology testing, and exercise manual failover with staff. Do not claim device-level offline access beyond the local demo.
+Before pilot: obtain clinician and language review, test individual identity, audit coverage and authorization independently, define retention and consent, perform independent privacy and clinical safety assessment, conduct low-bandwidth and assistive technology testing, and exercise manual failover with staff. Do not claim device-level offline access beyond the local demo.
+
+## Clinic Pro staging changes
+
+The new additive migration `database/staging_clinic_pro.sql` adds a unique request ID, an urgent acknowledgement timestamp and actor, and an audit table. It must be reviewed and applied in staging before enabling the updated connected workflow. No live SQL has been executed. The request ID is generated server-side for each check-in; recovery is scoped to that ID, not the printed token. Use separate browser sessions to test patient and staff access.
+
+Staff account sign-in uses the public key and individual email/password; the server verifies the access token against Supabase Auth and compares the returned UUID to an explicit allowlist. Auth clients are not shared across sessions. The server service-role client is separate. An audit insert is required before staff access and write requests. These records do not prove a write succeeded and are not atomic with writes. Independent DB and security review, strong passwords, MFA or equivalent provider policy, centralized throttling, backups, monitoring, retention and a multi-clinic authorization design are still required. No live staff credentials or policies have been tested.
+
+An urgent acknowledgement is only a staff action record, not clinical clearance. Flagged cases retain their alert. The doctor-selected follow-up calendar file is a personal reminder, not an appointment or an automatic outreach service. Warn people before saving health information to a shared device.
+
+References: https://supabase.com/docs/reference/python/auth-getuser and https://supabase.com/docs/reference/python/auth-signinwithpassword.

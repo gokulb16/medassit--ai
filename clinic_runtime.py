@@ -56,6 +56,9 @@ class DemoQuery:
 
     def execute(self):
         if self.operation == "insert":
+            nonce = self.payload.get("client_request_id")
+            if nonce and any(r.get("client_request_id") == nonce for r in self.clinic.rows):
+                raise ValueError("Duplicate request")
             row = dict(self.payload, id=str(uuid4()), token_number=self.clinic.next_token,
                        created_at=datetime.now(timezone.utc).isoformat())
             self.clinic.next_token += 1

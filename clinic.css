@@ -79,3 +79,10 @@
  .hero {background-image:none}
  .hero p {max-width:100%}
 }
+/* Clinic Pro: keep controls easy to scan and focus visibly on touch and keyboard. */
+.stApp button:focus-visible,.stApp input:focus-visible,
+.stApp textarea:focus-visible {outline:3px solid #0a8e81;outline-offset:3px}
+[data-testid="stMetricValue"] {font-size:clamp(1.45rem,3vw,2rem)!important}
+[data-testid="stDownloadButton"] button {border-color:#00796c;color:#00695f}
+[data-testid="stAlertContainer"] {line-height:1.45}
+@media(max-width:740px){.stApp [data-testid="stText"] pre {line-height:1.6;font-size:1rem}}

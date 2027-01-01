@@ -51,6 +51,7 @@ class DemoFlow(unittest.TestCase):
             next(t for t in self.at.text_area if t.label.startswith("Clinician's")).input("Synthetic clinician note")
             next(t for t in self.at.text_area if t.label.startswith("Follow-up instructions")).input("Demo follow-up").run()
             next(t for t in self.at.text_area if t.label.startswith("Patient-language follow-up")).input("Demo follow-up").run()
+            next(t for t in self.at.toggle if t.label == "Set a follow-up date").set_value(True).run()
             self.click("Prepare review")
             self.assertTrue(next(b for b in self.at.button if b.label.startswith("Approve &")).disabled)
             self.at.checkbox[0].check().run()
@@ -58,6 +59,7 @@ class DemoFlow(unittest.TestCase):
             self.at.radio[0].set_value("My slip").run()
             self.assertFalse(self.at.exception)
             self.assertTrue(any("Synthetic clinician note" in t.value for t in self.at.text))
+            self.assertEqual(len(self.at.get("download_button")), 2)
             ai.assert_not_called()
             db.assert_not_called()
 
@@ -76,7 +78,7 @@ class FailureFlow(unittest.TestCase):
         with patch("google.genai.Client") as ai, patch("supabase.create_client"):
             ai.return_value.models.generate_content.side_effect = RuntimeError("test outage")
             at = AppTest.from_file("app.py", default_timeout=12)
-            at.secrets.update(dict(MEDICA_LIVE_MODE="true", GEMINI_API_KEY="mock",SUPABASE_URL="mock",SUPABASE_SERVICE_ROLE_KEY="mock"))
+            at.secrets.update(dict(MEDICA_LIVE_MODE="true", GEMINI_API_KEY="mock",SUPABASE_URL="mock",SUPABASE_SERVICE_ROLE_KEY="mock", SUPABASE_ANON_KEY="public", MEDICA_STAFF_USER_IDS="0d60eb4b-ffa0-4cf4-b1bc-395e10380ac5"))
             at.run()
             at.checkbox[0].check().run()
             next(b for b in at.button if b.label.startswith("Start Check-In")).click().run()

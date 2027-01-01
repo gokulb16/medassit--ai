@@ -2,6 +2,11 @@ import hmac
 import io
 import ui
 import os
+from uuid import uuid4
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+from staff_access import allowed_ids, login, verify, audit
+from clinic_services import submit_once, approved_slip_html, calendar_reminder
 from patient_copy import bilingual, COPY
 from clinic_runtime import (DemoClinic, DEMO_PIN, guided_question, manual_brief,
                             translation_matches, draft_payload, sanitized_input)
@@ -13,7 +18,7 @@ import streamlit as st
 from pydantic import BaseModel
 from google import genai
 from google.genai import types
-from supabase import create_client, Client
+from supabase import create_client, Client, ClientOptions
 from gtts import gTTS
 
 st.set_page_config(page_title="Medica AI", page_icon="🩺", layout="wide")
@@ -31,7 +36,16 @@ SUPABASE_KEY = setting("SUPABASE_SERVICE_ROLE_KEY")
 # Live mode is deliberately opt-in. Demo requires no external service or credentials.
 LIVE_REQUESTED = str(setting("MEDICA_LIVE_MODE", "false")).lower() == "true"
 LIVE = LIVE_REQUESTED and all((GEMINI_API_KEY, SUPABASE_URL, SUPABASE_KEY))
-DOCTOR_PIN = setting("DOCTOR_PIN") if LIVE else DEMO_PIN
+DOCTOR_PIN = DEMO_PIN  # never accepted in connected mode
+SUPABASE_ANON_KEY = setting("SUPABASE_ANON_KEY")
+STAFF_IDS = allowed_ids(setting("MEDICA_STAFF_USER_IDS"))
+STAFF_CONFIGURED = bool(SUPABASE_ANON_KEY and SUPABASE_ANON_KEY != SUPABASE_KEY and STAFF_IDS)
+
+def fresh_auth():
+    # Do not share/cross-cache auth clients or their tokens across concurrent sessions.
+    return create_client(SUPABASE_URL, SUPABASE_ANON_KEY,
+                         options=ClientOptions(auto_refresh_token=False, persist_session=False)).auth
+
 MODEL_ID = setting("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 @st.cache_resource
@@ -245,6 +259,9 @@ for key, default in [
     ("p_guided", False),
     ("p_finished", False),
     ("rx_draft", None),
+    ("p_request_id", None),
+    ("p_pending_payload", None),
+    ("staff_session", None),
 ]:
     if key not in st.session_state:
         st.session_state[key] = default
@@ -255,34 +272,73 @@ def lock_staff():
         st.session_state.pop("clip_key", None)
         st.session_state.pop("clip_failed", None)
     st.session_state.doctor_until = 0
+    st.session_state.staff_session = None
     st.session_state.rx_list = []
     st.session_state.rx_draft = None
     for key in list(st.session_state):
         if str(key).startswith("visit_"):
             st.session_state.pop(key, None)
     st.session_state.pop("rx_patient", None)
+    st.session_state.pop("queue_search", None)
 
 
 def staff_active():
-    return valid_pin(DOCTOR_PIN) and time.monotonic() < st.session_state.doctor_until
+    if time.monotonic() >= st.session_state.doctor_until:
+        return False
+    if not LIVE:
+        return valid_pin(DOCTOR_PIN)
+    if not STAFF_CONFIGURED:
+        return False
+    try:
+        return verify(fresh_auth(), st.session_state.staff_session, STAFF_IDS)
+    except Exception:
+        return False
+
+
+def audit_guard(event, visit_id=None):
+    if not LIVE:
+        return True
+    try:
+        session = st.session_state.staff_session
+        if staff_active() and audit(supabase, session.actor_id, event, visit_id):
+            return True
+    except Exception:
+        pass
+    st.error("Staff authorization or audit service unavailable. No privileged action was performed.")
+    return False
 
 
 def require_staff():
     if staff_active():
         return
     lock_staff()
-    if not valid_pin(DOCTOR_PIN):
-        st.error("Staff access disabled. Configure a random 8–16 digit DOCTOR_PIN string in Secrets.")
+    if LIVE and not STAFF_CONFIGURED:
+        st.error("Staff access disabled. Configure Supabase Auth and allowlisted staff user IDs in Secrets.")
         st.stop()
     if time.monotonic() < st.session_state.blocked_until:
         st.warning("Too many attempts. Try again in one minute.")
         st.stop()
     with st.form("staff", clear_on_submit=True):
         st.subheader("Staff sign-in")
-        st.caption("Enter your clinic PIN to access patient records.")
-        pin = st.text_input("Enter Doctor PIN", type="password", max_chars=16)
+        if LIVE:
+            st.caption("Sign in with your individually assigned clinic account.")
+            email = st.text_input("Staff email", max_chars=254)
+            password = st.text_input("Password", type="password", max_chars=256)
+        else:
+            st.caption("Demo only — use the publicly displayed synthetic PIN.")
+            pin = st.text_input("Enter Doctor PIN", type="password", max_chars=16)
         if st.form_submit_button("Unlock Dashboard", type="primary", use_container_width=True):
-            if hmac.compare_digest(pin.encode(), DOCTOR_PIN.encode()):
+            session = None
+            if LIVE:
+                try:
+                    session = login(fresh_auth(), email, password, STAFF_IDS)
+                except Exception:
+                    pass
+                accepted = bool(session and audit(supabase, session.actor_id, "staff_login"))
+            else:
+                accepted = hmac.compare_digest(pin.encode(), DOCTOR_PIN.encode())
+            if accepted:
+                st.session_state.staff_session = session
                 st.session_state.doctor_until = time.monotonic() + 900
                 st.session_state.failures = 0
                 st.rerun()
@@ -290,7 +346,7 @@ def require_staff():
             if st.session_state.failures >= 5:
                 st.session_state.blocked_until = time.monotonic() + 60
                 st.session_state.failures = 0
-            st.error("Access denied.")
+            st.error("Access denied or clinic authorization unavailable.")
     st.stop()
 
 
@@ -299,7 +355,7 @@ def reset_patient():
         if str(key).startswith(("voice_", "photo_", "mic_")):
             st.session_state.pop(key, None)
     for key in ("clip", "clip_key", "clip_failed", "read_replies", "p_name", "p_phone", "p_demo", "p_token", "p_messages",
-                "p_red_flag", "pending_brief", "slip_id", "p_step", "p_lang", "p_guided", "p_finished"):
+                "p_red_flag", "pending_brief", "slip_id", "p_step", "p_lang", "p_guided", "p_finished", "p_request_id", "p_pending_payload"):
         st.session_state.pop(key, None)
     st.rerun()
 
@@ -312,11 +368,13 @@ if not LIVE:
         st.warning("Live mode is not configured. Add the required secrets before enabling live use.")
 else:
     st.caption("Connected clinic pilot · Clinical review required. Not an emergency dispatch service.")
+    if not STAFF_CONFIGURED:
+        st.warning("Clinic staff access is not configured. New live check-ins cannot be submitted.")
     if supabase is None:
         st.warning("Clinic connection unavailable. Speak directly with clinic staff; no records can be sent.")
 
 
-if view in ("Check-in", "Find care"):
+if view in ("Check-in", "Find care") or (view == "My slip" and st.session_state.slip_id is not None):
     lock_staff()
 elif staff_active() and st.button("Lock staff access"):
     lock_staff()
@@ -375,6 +433,7 @@ if view == "Check-in":
             st.session_state.p_name = p_name or "Walk-in Patient"
             st.session_state.p_phone = p_phone
             st.session_state.p_demo = {"age": age, "gender": gender, "pregnancy_status": preg}
+            st.session_state.p_request_id = str(uuid4())
             st.session_state.p_messages = [{"role": "model", "text": LANGUAGES[lang_code]["greeting"]}]
             st.session_state.pending_brief = None
             st.session_state.p_red_flag = False
@@ -413,7 +472,9 @@ if view == "Check-in":
                 st.text(msg["text"])
 
 
-        if not st.session_state.p_red_flag:
+        if st.session_state.p_pending_payload is not None:
+            st.warning("Your previous submission was not confirmed. Retry the same check-in or ask staff directly. If symptoms change or worsen, tell staff immediately.")
+        if not st.session_state.p_red_flag and st.session_state.p_pending_payload is None:
             if LIVE and ai_client is not None and not st.session_state.p_guided:
                 with st.expander("Scan old prescription (optional)"):
                     med_photo = st.file_uploader("Upload medicine photo", type=["jpg", "jpeg", "png"],
@@ -485,29 +546,31 @@ if view == "Check-in":
         st.divider()
         col_a, col_b = st.columns([1, 1])
         flagged = st.session_state.p_red_flag
-        label = "Send urgent note to doctor (optional)" if flagged else tr("Finish & Send to Doctor")
-        if col_a.button(label, type="primary", disabled=not flagged and len(st.session_state.p_messages) < 2):
+        label = "Retry same check-in" if st.session_state.p_pending_payload is not None else (
+            "Send urgent note to doctor (optional)" if flagged else tr("Finish & Send to Doctor"))
+        if col_a.button(label, type="primary", disabled=(not flagged and len(st.session_state.p_messages) < 2) or (LIVE and not STAFF_CONFIGURED)):
             with st.spinner("Preparing check-in..."):
-                if flagged:
-                    summary = st.session_state.pending_brief or {
-                        "urgency_flag": "EMERGENCY", "red_flags": ["Immediate staff review required"]
-                    }
-                elif st.session_state.p_guided:
-                    summary = manual_brief(st.session_state.p_messages)
-                else:
-                    try:
-                        summary = generate_doctor_brief(
-                            st.session_state.p_messages, st.session_state.p_lang, "en-IN", st.session_state.p_demo
-                        )
-                    except Exception:
+                payload = st.session_state.p_pending_payload
+                if payload is None:
+                    if flagged:
+                        summary = st.session_state.pending_brief or {
+                            "urgency_flag": "EMERGENCY", "red_flags": ["Immediate staff review required"]
+                        }
+                    elif st.session_state.p_guided:
                         summary = manual_brief(st.session_state.p_messages)
-                        st.session_state.p_guided = True
-                    if escalated(False, summary):
-                        st.session_state.pending_brief = summary
-                        st.session_state.p_red_flag = True
-                        st.rerun()
-                try:
-                    inserted = supabase.table("consultations").insert({
+                    else:
+                        try:
+                            summary = generate_doctor_brief(
+                                st.session_state.p_messages, st.session_state.p_lang, "en-IN", st.session_state.p_demo
+                            )
+                        except Exception:
+                            summary = manual_brief(st.session_state.p_messages)
+                            st.session_state.p_guided = True
+                        if escalated(False, summary):
+                            st.session_state.pending_brief = summary
+                            st.session_state.p_red_flag = True
+                            st.rerun()
+                    payload = {
                         "patient_name": st.session_state.p_name,
                         "patient_phone": st.session_state.p_phone or None,
                         "demographics": st.session_state.p_demo,
@@ -518,15 +581,23 @@ if view == "Check-in":
                         "red_flag_detected": st.session_state.p_red_flag,
                         "transcript": st.session_state.p_messages,
                         "clinical_summary": summary,
-                    }).execute()
-                    row = inserted.data[0]
+                    }
+                    # Preserve the exact report on uncertain delivery; a retry must never
+                    # create a new record or change an earlier report without confirmation.
+                    st.session_state.p_pending_payload = json.loads(json.dumps(payload, ensure_ascii=False))
+                try:
+                    row = submit_once(supabase, payload, st.session_state.p_request_id)
+                    if row is None:
+                        raise RuntimeError("No confirmed row")
                     st.session_state.slip_id = row["id"]
                     st.session_state.p_token = f"T-{100 + row['token_number']}"
                     st.session_state.p_step = "done"
+                    st.session_state.p_pending_payload = None
                     st.rerun()
                 except Exception:
-                    st.error("Could not confirm check-in. Please contact clinic staff.")
-        if col_b.button(tr("Reset Intake")):
+                    st.error("Could not confirm check-in. Please contact clinic staff or retry the same report.")
+                    st.rerun()
+        if col_b.button(tr("Reset Intake"), disabled=st.session_state.p_pending_payload is not None):
             reset_patient()
         if len(st.session_state.p_messages) > 1:
             handover = "Medica AI — Unverified patient report\n" + "\n".join(m["text"] for m in st.session_state.p_messages if m["role"] == "user")
@@ -552,10 +623,15 @@ elif view == "Doctor":
     ui.banner("Clinical workspace", "Doctor dashboard", "Review patient histories, record vitals and prepare prescriptions.")
 
     require_staff()
+    if LIVE:
+        st.caption("Staff identity verified for this session.")
     if supabase is None:
         st.error("Clinic data unavailable. Use your clinic's manual records.")
         st.stop()
-    columns = "id,token_number,patient_name,status,patient_language,doctor_language,vitals,clinical_summary,transcript,demographics,red_flag_detected,lab_tests"
+    if not audit_guard("queue_access"):
+        st.stop()
+    columns = "id,token_number,patient_name,status,patient_language,red_flag_detected,medica_acknowledged_at"
+    detail_columns = columns + ",doctor_language,vitals,clinical_summary,transcript,demographics,lab_tests,medica_acknowledged_by"
     kind, refresh = st.columns([3, 1])
     show_completed = kind.toggle("Show completed visits")
     refresh.button("Refresh queue", use_container_width=True)
@@ -574,12 +650,30 @@ elif view == "Doctor":
     m1, m2 = st.columns(2)
     m1.metric("Visits shown", len(records))
     m2.metric("Flagged for immediate review", sum(escalated(r.get("red_flag_detected"), r.get("clinical_summary") or {}) for r in records))
+    st.caption("Queue is capped at 100 visits. Refresh to see recent changes; urgent flags are not a clinical triage decision.")
+    search = st.text_input("Find by clinic token or name", max_chars=100, key="queue_search").strip().casefold()
+    if search:
+        records = [r for r in records if search in str(r.get("patient_name", "")).casefold() or search in f"t-{100 + r['token_number']}"]
+    if not records:
+        st.info("No matching visits.")
+        st.stop()
     selected = st.selectbox(
         "Select Patient from Queue",
         options=records,
         format_func=lambda r: ("🚨 " if escalated(r.get("red_flag_detected"), r.get("clinical_summary") or {}) else "") +
             f"T-{100 + r['token_number']} | {r['patient_name']} | {r['status']} | {LANGUAGES.get(r['patient_language'], {}).get('name', r['patient_language'])}",
     )
+    if not audit_guard("visit_access", selected["id"]):
+        st.stop()
+    try:
+        detail = supabase.table("consultations").select(detail_columns).eq("id", selected["id"]).limit(1).execute()
+        if len(detail.data or []) != 1:
+            st.warning("This visit is no longer available. Refresh the queue.")
+            st.stop()
+        selected = detail.data[0]
+    except Exception:
+        st.error("Could not load visit detail.")
+        st.stop()
     if st.session_state.get("rx_patient") != selected["id"]:
         st.session_state.rx_patient = selected["id"]
         st.session_state.rx_list = []
@@ -592,6 +686,25 @@ elif view == "Doctor":
         st.info("This visit is completed. View the final instructions in My slip.")
         st.stop()
 
+    urgent = escalated(selected.get("red_flag_detected"), selected.get("clinical_summary") or {})
+    if urgent:
+        st.error("Immediate staff review required. This flag remains visible after acknowledgement.")
+        if selected.get("medica_acknowledged_at"):
+            st.caption("A staff member recorded acknowledgement. This is not medical clearance.")
+        elif st.button("Acknowledge urgent flag", type="primary"):
+            if not audit_guard("urgent_acknowledgement_requested", selected["id"]):
+                st.stop()
+            try:
+                result = supabase.table("consultations").update({
+                    "medica_acknowledged_at": datetime.now(timezone.utc).isoformat(),
+                    "medica_acknowledged_by": st.session_state.staff_session.actor_id if LIVE else None
+                }).eq("id", selected["id"]).eq("status", "WAITING").execute()
+                if not result.data:
+                    raise RuntimeError("No confirmation")
+                st.rerun()
+            except Exception:
+                st.error("Acknowledgement not confirmed. Address the patient's needs directly.")
+
     # Vital signs
     with st.container(key="panel_vitals"):
         st.subheader("Vital signs")
@@ -603,6 +716,8 @@ elif view == "Doctor":
         spo2 = vc4.text_input("SpO₂ (%)", value=v.get("spo2", ""), key=vk+"spo2")
         weight = vc5.text_input("Weight (kg)", value=v.get("weight", ""), key=vk+"weight")
         if st.button("Save Vitals"):
+            if not audit_guard("vitals_write_requested", selected["id"]):
+                st.stop()
             try:
                 res = supabase.table("consultations").update({
                     "vitals": {"bp": bp, "temp": temp, "pulse": pulse, "spo2": spo2, "weight": weight}
@@ -626,11 +741,16 @@ elif view == "Doctor":
             format_func=lambda k: LANGUAGES[k]["name"],
         )
         if col_r.button("Re-Translate Brief", disabled=not LIVE or ai_client is None):
+            if not audit_guard("brief_translation_requested", selected["id"]):
+                st.stop()
             try:
                 with st.spinner("Translating brief..."):
                     new_brief = generate_doctor_brief(
                         selected["transcript"], selected["patient_language"], doc_lang, selected.get("demographics") or {}
                     )
+                    if not staff_active():
+                        st.error("Staff authorization expired; no translation saved.")
+                        st.stop()
                     supabase.table("consultations").update({
                         "doctor_language": doc_lang, "clinical_summary": new_brief,
                         "red_flag_detected": escalated(selected.get("red_flag_detected"), new_brief)
@@ -641,7 +761,6 @@ elif view == "Doctor":
                 st.error("Translation unavailable. Review the original transcript with the patient.")
         brief = selected.get("clinical_summary") or {}
         if escalated(selected.get("red_flag_detected"), brief):
-            st.error("Immediate staff review required.")
             st.text(", ".join(brief.get("red_flags", [])))
         if not brief or "chief_complaint" not in brief:
             st.warning("History, urgency and allergies are unverified. Review the transcript with the patient.")
@@ -708,6 +827,12 @@ elif view == "Doctor":
                         st.session_state.pop(k, None)
                 st.rerun()
         follow_up = st.text_area("Follow-up instructions (clinician-entered)", max_chars=2000, key=vk+"follow_up")
+        schedule_follow = st.toggle("Set a follow-up date", key=vk+"schedule_follow")
+        follow_date = None
+        if schedule_follow:
+            today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+            follow_date = st.date_input("Clinician-selected follow-up date", value=today, min_value=today, key=vk+"follow_date").isoformat()
+
         st.caption("Do not rely on an AI allergy check. Confirm identity, history, allergies and every instruction with the patient.")
         original = st.session_state.rx_list
         # A manual translation can be entered if AI is unavailable or a clinician prefers it.
@@ -725,6 +850,7 @@ elif view == "Doctor":
                 if follow_up.strip() and not translated.get("follow_up_native", "").strip():
                     raise ValueError("Missing follow-up translation")
                 st.session_state.rx_draft = draft_payload(original, follow_up, translated, labs, notes)
+                st.session_state.rx_draft["follow_up_date"] = follow_date
                 st.session_state.pop(vk+"translation_confirm", None)
             except Exception:
                 st.session_state.rx_draft = None
@@ -732,7 +858,7 @@ elif view == "Doctor":
         draft = st.session_state.rx_draft
         if draft is not None:
             if (draft["medicines_english"] != original or draft["follow_up_english"] != follow_up or
-                draft["lab_tests"] != labs or draft["clinician_notes"] != notes or
+                draft["lab_tests"] != labs or draft["clinician_notes"] != notes or draft.get("follow_up_date") != follow_date or
                 (manual and draft["translated"] != {"medicines": manual_items, "follow_up_native": native_follow})):
                 st.session_state.rx_draft = None
                 st.warning("Instructions changed. Prepare a new review draft.")
@@ -746,10 +872,19 @@ elif view == "Doctor":
                     st.text(item["medicine_name_english"]+" — "+item["patient_instruction_native"])
                 st.text(draft["translated"]["follow_up_native"])
                 checked = st.checkbox("I verified patient identity, allergies, medicines, dosage, timing, duration and the translation with a qualified reviewer.", key=vk+"translation_confirm")
-                if st.button("Approve & release to patient", disabled=not checked, type="primary"):
+                if urgent and not selected.get("medica_acknowledged_at"):
+                    st.warning("Acknowledge the urgent flag before release. Do not delay clinical care.")
+                if follow_date:
+                    st.text("Follow-up date: " + follow_date)
+                if st.button("Approve & release to patient", disabled=not checked or (urgent and not selected.get("medica_acknowledged_at")), type="primary"):
+                    if not audit_guard("release_requested", selected["id"]):
+                        st.stop()
                     try:
                         final_rx = {k: v for k, v in draft.items() if k != "lab_tests"}
                         final_rx["approved"] = True
+                        final_rx["approved_at"] = datetime.now(timezone.utc).isoformat()
+                        final_rx["approved_by"] = st.session_state.staff_session.actor_id if LIVE else "DEMO"
+
                         result = supabase.table("consultations").update({
                             "lab_tests": draft["lab_tests"], "prescription": final_rx, "status": "COMPLETED"
                         }).eq("id", selected["id"]).eq("status", "WAITING").execute()
@@ -769,11 +904,13 @@ elif view == "My slip":
     own_id = st.session_state.slip_id
     if own_id is None:
         require_staff()
+        if not audit_guard("slip_list_access"):
+            st.stop()
     if supabase is None:
         st.error("Clinic records unavailable. Ask staff for a printed copy.")
         st.stop()
     query = supabase.table("consultations").select(
-        "token_number,patient_name,patient_language,prescription,vitals,lab_tests"
+        "id,token_number,patient_name,patient_language,prescription,vitals,lab_tests"
     ).eq("status", "COMPLETED")
     if own_id is not None:
         query = query.eq("id", own_id)
@@ -793,8 +930,16 @@ elif view == "My slip":
         format_func=lambda r: f"T-{100 + r['token_number']} | {r['patient_name']} ({LANGUAGES.get(r['patient_language'], {}).get('label', '')})",
     )
 
+    if own_id is None and not audit_guard("slip_access", rec["id"]):
+        st.stop()
     rx = rec.get("prescription") or {}
     translated = rx.get("translated") or {}
+    translation_valid = translation_matches(rx.get("medicines_english") or [], translated)
+    if not translation_valid:
+        translated = {"medicines": [], "follow_up_native": ""}
+        st.warning("The saved translation does not match the original medicine list. Confirm instructions directly with the clinician.")
+    if LIVE and not rx.get("approved_at"):
+        st.warning("This is an earlier visit record. Confirm translated instructions with the clinic before relying on them.")
     p_lang_label = LANGUAGES.get(rec["patient_language"], {}).get("label", rec["patient_language"])
 
     with st.container(key="panel_slip"):
@@ -840,7 +985,17 @@ elif view == "My slip":
         else:
             ui.browser_speech(full_speech, rec["patient_language"])
 
-    st.caption("Tip: Press Ctrl+P (or Share → Print on mobile) to print or save this slip as a PDF.")
+    if rx.get("follow_up_date"):
+        st.text("Clinician-selected follow-up date: " + str(rx["follow_up_date"]))
+        try:
+            st.download_button("Add follow-up to my calendar", calendar_reminder(rx["follow_up_date"]),
+                               "clinic-follow-up.ics", "text/calendar")
+        except (ValueError, TypeError):
+            st.caption("Ask the clinic to confirm the follow-up date.")
+    st.download_button("Download printable visit summary", approved_slip_html(dict(rec, prescription=dict(rx, translated=translated)), demo=not LIVE),
+                       "Medica-AI-visit-summary.html", "text/html",
+                       help="This document contains private health information. Save only on a trusted device.")
+    st.caption("Open the downloaded summary to print or save as PDF.")
 
 elif view == "Find care":
     ui.banner("Care navigation", "Find the right care", "Use official directories and ask a local health worker for help.")

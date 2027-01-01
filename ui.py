@@ -38,9 +38,8 @@ def progress(step):
 def browser_speech(text, lang):
     """Client speech synthesis. No health information is sent to a server by this app."""
     import json
-    import streamlit.components.v1 as components
     data = json.dumps({"text": text, "lang": lang}, ensure_ascii=True).replace("<", "\\u003c")
-    components.html("""<div style="display:flex;gap:10px;align-items:center;font:14px system-ui">
+    st.iframe("""<div style="display:flex;gap:10px;align-items:center;font:14px system-ui">
       <button id="speak" style="cursor:pointer;border:1px solid #008577;border-radius:10px;padding:10px;background:white;color:#00665d;font-weight:600">Listen / கேளுங்கள்</button>
       <button id="stop" style="cursor:pointer;border:1px solid #b8c9c6;border-radius:10px;padding:10px;background:white">Stop</button>
       <span id="status" role="status"></span></div>
@@ -59,4 +58,4 @@ def browser_speech(text, lang):
       };
       document.getElementById('stop').onclick=()=>{if('speechSynthesis' in window)speechSynthesis.cancel()};
       window.addEventListener('pagehide',()=>{if('speechSynthesis' in window)speechSynthesis.cancel()});
-      </script>""", height=62)
+      </script>""", height=72, alt="Listen to the latest message using device speech")
