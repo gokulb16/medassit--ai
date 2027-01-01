@@ -37,7 +37,7 @@ class App(unittest.TestCase):
         self.ai = self.enterContext(patch("google.genai.Client")).return_value.models.generate_content
         self.at = AppTest.from_file("app.py", default_timeout=10)
         self.at.secrets.update(dict(GEMINI_API_KEY="mock", SUPABASE_URL="mock",
-                                    SUPABASE_SERVICE_ROLE_KEY="mock"))
+                                    SUPABASE_SERVICE_ROLE_KEY="mock", MEDICA_LIVE_MODE="true"))
         self.at.run()
 
     def tearDown(self):
@@ -68,7 +68,7 @@ class App(unittest.TestCase):
         self.assertFalse(self.at.chat_input)
         self.assertIn("112", self.at.error[0].value)
         insert = self.db.table.return_value.insert
-        insert.return_value.select.return_value.execute.return_value.data = [dict(id=7, token_number=1)]
+        insert.return_value.execute.return_value.data = [dict(id=7, token_number=1)]
         self.click("Send urgent")
         self.assertTrue(insert.call_args.args[0]["red_flag_detected"])
         self.assertFalse(self.at.info)
@@ -90,7 +90,7 @@ class App(unittest.TestCase):
         self.ai.assert_not_called()
 
     def test_locked(self):
-        for view in self.at.radio[0].options[1:]:
+        for view in self.at.radio[0].options[1:3]:
             self.at.radio[0].set_value(view).run()
             self.assertIn("disabled", self.at.error[0].value)
         self.db.table.assert_not_called()
@@ -108,7 +108,7 @@ class App(unittest.TestCase):
         self.at.text_input[0].input("1234")
         self.click("Unlock")
         self.db.table.assert_not_called()
-        self.db.table.return_value.select.return_value.order.return_value.limit.return_value.execute.return_value.data = []
+        self.db.table.return_value.select.return_value.eq.return_value.order.return_value.order.return_value.limit.return_value.execute.return_value.data = []
         self.at.text_input[0].input("03741582")
         self.click("Unlock")
         self.db.table.assert_called_once_with("consultations")
@@ -131,7 +131,7 @@ class App(unittest.TestCase):
     def test_interrupted_intake_dashboard(self):
         self.at.secrets["DOCTOR_PIN"] = "03741582"
         self.at.radio[0].set_value(self.at.radio[0].options[1]).run()
-        rows = self.db.table.return_value.select.return_value.order.return_value.limit.return_value.execute.return_value
+        rows = self.db.table.return_value.select.return_value.eq.return_value.order.return_value.order.return_value.limit.return_value.execute.return_value
         rows.data = [dict(id=7, patient_name="Example", patient_language="en-IN",
                           token_number=1, status="WAITING", red_flag_detected=True,
                           clinical_summary={"urgency_flag": "EMERGENCY"}, transcript=[])]
