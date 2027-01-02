@@ -1,0 +1,33 @@
+# Free-tier prototype: durable appointment and clinical storage in Supabase.
+# Free services can sleep; not for real patient use.
+services:
+  - type: web
+    name: medica-ai-clinic
+    runtime: docker
+    branch: feature/patient-first-clinic
+    region: singapore
+    plan: free
+    numInstances: 1
+    autoDeployTrigger: "off"
+    healthCheckPath: /api/health
+    envVars:
+      - key: MEDICA_LIVE_MODE
+        value: "true"
+      - key: MEDICA_PILOT_DATA_ONLY
+        value: "true"
+      - key: BOOKING_BACKEND
+        value: supabase
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: MEDICA_STAFF_USER_IDS
+        sync: false
+      - key: CLINIC_NAME
+        value: Medica AI Test Clinic
