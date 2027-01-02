@@ -61,6 +61,12 @@ def answer(data, status=200):
     return JSONResponse(data, status_code=status, headers=HEADERS)
 
 
+def health(request):
+    # Liveness only: no patient information, secrets, or external service calls.
+    # Successful health checks do not establish clinical readiness.
+    return answer({"status": "ok"})
+
+
 def state(request):
     cookie = request.cookies.get(COOKIE, "")
     fresh = not re.fullmatch("[a-f0-9]{64}", cookie)
@@ -70,6 +76,7 @@ def state(request):
     ready = not live or clinic_ready()
     data = dict(
         demo=not live,
+        pilot=live and str(setting("MEDICA_PILOT_DATA_ONLY", "false")).lower() == "true",
         ready=ready,
         slots=[],
         visit=None,
@@ -233,6 +240,7 @@ portal = Starlette(
     routes=[Route(path, page) for path in pages]
     + [Route(path, to_clinic) for path in links]
     + [
+        Route("/api/health", health),
         Route("/api/state", state),
         Route("/api/request", modify, methods=["POST"]),
         Route("/webhooks/whatsapp", whatsapp, methods=["POST"]),

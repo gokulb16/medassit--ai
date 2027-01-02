@@ -217,6 +217,27 @@ class Booking(unittest.TestCase):
         cfg["MEDICA_LIVE_MODE"] = "false"
         self.assertFalse(portal_config.whatsapp_ready())
 
+    def test_persistent_booking_across_clients_and_reopen(self):
+        self.configure()
+        first = self.client.get("/api/state").json()
+        self.assertIn(self.a, first["slots"])
+        self.assertFalse(first["pilot"])
+        booking = self.client.post(
+            "/api/request",
+            json=dict(action="book", at=self.a, consent=True, key=secrets.token_hex(16)),
+            headers={"X-Medica": "booking"},
+        )
+        self.assertEqual(booking.status_code, 200)
+        # A distinct device has no owner's cookie; it sees availability, not the visit.
+        with TestClient(server.portal, base_url="https://example.org") as other:
+            state = other.get("/api/state").json()
+            self.assertIsNone(state["visit"])
+            self.assertNotIn(self.a, state["slots"])
+        # Reopen the on-disk ledger as a new worker would after a restart.
+        restored = Ledger(self.path, "clinic")
+        self.assertEqual(len(restored.board("staff")[0]), 1)
+        self.assertNotIn(self.a, restored.board("staff")[1])
+
     def test_cookie_access_and_request_checks(self):
         self.configure()
         r = self.client.get("/api/state")

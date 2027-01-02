@@ -49,11 +49,14 @@ def fresh_auth():
 MODEL_ID = setting("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 @st.cache_resource
-def get_clients(gemini_key, supabase_url, supabase_key):
-    ai_client = genai.Client(api_key=gemini_key,
-                              http_options=types.HttpOptions(timeout=20000))
+def get_database(supabase_url, supabase_key):
     db_client: Client = create_client(supabase_url, supabase_key)
-    return ai_client, db_client
+    return db_client
+
+@st.cache_resource
+def get_ai_client(gemini_key):
+    return genai.Client(api_key=gemini_key,
+                        http_options=types.HttpOptions(timeout=20000))
 
 if "_demo_db" not in st.session_state:
     st.session_state._demo_db = DemoClinic()
@@ -62,10 +65,15 @@ ai_client = None
 supabase = st.session_state._demo_db
 if LIVE:
     try:
-        ai_client, supabase = get_clients(GEMINI_API_KEY, SUPABASE_URL, SUPABASE_KEY)
+        supabase = get_database(SUPABASE_URL, SUPABASE_KEY)
     except Exception:
         # Fail closed; never silently switch real patient records to a demo store.
-        ai_client, supabase = None, None
+        supabase = None
+    try:
+        ai_client = get_ai_client(GEMINI_API_KEY)
+    except Exception:
+        # An AI outage must not prevent staff from accessing stored visits.
+        ai_client = None
 
 LANGUAGES = {
     "en-IN": {"name": "English", "label": "English", "greeting": "Hello. Please tell me what health problem you are experiencing today."},
@@ -362,12 +370,16 @@ def reset_patient():
 
 # --- NAVIGATION ---
 view = ui.navigation()
+if LIVE_REQUESTED and not LIVE:
+    st.error("Connected clinic unavailable. Configuration is incomplete; no check-ins can be collected.")
+    st.warning("Contact clinic staff directly. For an emergency in India call 112.")
+    st.stop()
 if not LIVE:
     st.info("Demo mode · Use invented patient details only. Records remain in this session; no Gemini or Supabase calls. Staff demo PIN: " + DEMO_PIN)
-    if LIVE_REQUESTED:
-        st.warning("Live mode is not configured. Add the required secrets before enabling live use.")
 else:
     st.caption("Connected clinic pilot · Clinical review required. Not an emergency dispatch service.")
+    if str(setting("MEDICA_PILOT_DATA_ONLY", "false")).lower() == "true":
+        st.warning("Connected test environment. Use invented patient details only — no real health information.")
     if not STAFF_CONFIGURED:
         st.warning("Clinic staff access is not configured. New live check-ins cannot be submitted.")
     if supabase is None:
@@ -388,6 +400,9 @@ if view != "Check-in" and st.session_state.p_step != "setup" and st.button("End 
 # ==========================================
 if view == "Check-in":
     step = st.session_state.p_step
+    if step == "setup" and LIVE and (not STAFF_CONFIGURED or supabase is None):
+        st.error("Check-in is unavailable. Speak directly with clinic staff. For an emergency in India call 112.")
+        st.stop()
     tr = lambda label: bilingual(label, st.session_state.p_lang)
     if step == "setup":
         ui.banner("Patient check-in", "Welcome to Medica AI", "Tell us a little about yourself before you meet your doctor.")
@@ -427,7 +442,7 @@ if view == "Check-in":
                 "I understand this is a demonstration. I will use invented information only.")
                 + (" / " + COPY[lang_code]["consent" if LIVE else "demo"] if lang_code in COPY else "")
             )
-            start = st.button(tr("Start Check-In"), type="primary", disabled=not consent,
+            start = st.button(tr("Start Check-In"), type="primary", disabled=not consent or (LIVE and (not STAFF_CONFIGURED or supabase is None)),
                               use_container_width=True, icon=":material/arrow_forward:")
         if start:
             st.session_state.p_lang = lang_code

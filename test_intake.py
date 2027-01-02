@@ -1,7 +1,7 @@
 from unittest import TestCase
 from streamlit.testing.v1 import AppTest
 from clinic_runtime import guided_question, DEMO_PIN
-from build_practice import build
+from build_practice import build, clinic_origin
 from intake_prompts import LANGS, TOPICS, SPECIAL
 
 
@@ -22,6 +22,18 @@ class FollowUp(TestCase):
         self.assertIn("Send to demo dashboard",html)
         self.assertNotIn('<script src=',html)
         self.assertNotIn("GEMINI_API_KEY",html)
+
+    def test_optional_connected_clinic_link(self):
+        self.assertNotIn("Open connected website", build())
+        html = build("https://clinic.example.test/")
+        self.assertIn('href="https://clinic.example.test/doctor/login"', html)
+        self.assertIn("fictional", html)
+        for invalid in ("http://clinic.example", "https://user:secret@clinic.example",
+                        "https://clinic.example/path", "https://clinic.example?key=secret",
+                        "https://clinic.example:123", "javascript:alert(1)",
+                        "https://clinic.example#part", "https://clinic.example\n"):
+            with self.subTest(value=invalid), self.assertRaises(ValueError):
+                clinic_origin(invalid)
 
     def test_answers_reach_dashboard_once(self):
         at=AppTest.from_file("app.py",default_timeout=15)

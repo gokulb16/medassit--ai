@@ -41,6 +41,8 @@ Clinical demo visits exist only in the current Streamlit session; refreshing the
 
 ## Connected clinic integration
 
+For the permanent, cross-device deployment (website, database, and booking), follow [DEPLOYMENT.md](DEPLOYMENT.md). The public GitHub Pages practice site is not a connected clinic.
+
 Only enable a separate reviewed pilot environment after clinicians, privacy/security reviewers and the clinic owner authorize it. Copy `.streamlit/secrets.example.toml` to `.streamlit/secrets.toml` on the server or set equivalent environment variables. Never commit a real secret.
 
 - Create individual staff accounts in **Supabase Authentication → Users**, with strong passwords and verified identities. Do not expose public staff account creation. Copy the users' UUIDs.

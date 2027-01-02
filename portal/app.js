@@ -123,7 +123,11 @@ async function api(body) {
 function loadState() {
   if (!loading)
     loading = api()
-      .then((x) => (db = x))
+      .then((x) => {
+        db = x;
+        $('#pilot-note').hidden = !db.pilot;
+        return db;
+      })
       .finally(() => (loading = null));
   return loading;
 }

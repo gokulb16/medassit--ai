@@ -6,6 +6,5 @@ RUN python -m pip install --no-cache-dir -r requirements.txt && useradd -m -u 10
 COPY *.py clinic.css clinic.svg ./
 COPY portal/ ./portal/
 COPY .streamlit/config.toml ./.streamlit/config.toml
-USER medica
 EXPOSE 8501
-CMD ["python","server.py"]
+CMD ["python","container_start.py"]
