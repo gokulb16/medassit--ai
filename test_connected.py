@@ -22,14 +22,18 @@ class SharedDatabase(DemoClinic):
     def __init__(self):
         super().__init__()
         self.events = []
+        self.accessed_tables = []
 
     def table(self, name):
-        if name == "medica_audit_events":
+        self.accessed_tables.append(name)
+        if name == "medica_pilot_audit_events":
             def insert(event):
                 self.events.append(event)
                 return SimpleNamespace(execute=lambda: Result([event]))
             return SimpleNamespace(insert=insert)
-        return super().table(name)
+        if name != "medica_pilot_consultations":
+            raise AssertionError("Pilot attempted to access a non-pilot table")
+        return super().table("consultations")
 
 class ConnectedSessions(TestCase):
     def setUp(self):
@@ -106,6 +110,7 @@ class ConnectedSessions(TestCase):
         self.assertEqual(len(doctor.selectbox[0].options), 2)
         self.assertTrue(any("Fictional patient B" in choice for choice in doctor.selectbox[0].options))
         self.assertEqual(len(self.db.rows), 2)
+        self.assertEqual(set(self.db.accessed_tables), {"medica_pilot_consultations", "medica_pilot_audit_events"})
         self.assertTrue(any(e["event_type"] == "visit_access" for e in self.db.events))
         stranger = self.session("doctor")
         self.assertFalse(stranger.selectbox)

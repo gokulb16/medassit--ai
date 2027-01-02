@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from staff_access import allowed_ids, login, verify, audit
 from clinic_services import submit_once, approved_slip_html, calendar_reminder
+from clinic_storage import PilotClinic
 from patient_copy import bilingual, COPY
 from clinic_runtime import (DemoClinic, DEMO_PIN, guided_question, manual_brief,
                             translation_matches, draft_payload, sanitized_input)
@@ -50,9 +51,9 @@ def fresh_auth():
 MODEL_ID = setting("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 @st.cache_resource
-def get_database(supabase_url, supabase_key):
+def get_database(supabase_url, supabase_key, pilot=False):
     db_client: Client = create_client(supabase_url, supabase_key)
-    return db_client
+    return PilotClinic(db_client) if pilot else db_client
 
 @st.cache_resource
 def get_ai_client(gemini_key):
@@ -66,7 +67,7 @@ ai_client = None
 supabase = st.session_state._demo_db
 if LIVE:
     try:
-        supabase = get_database(SUPABASE_URL, SUPABASE_KEY)
+        supabase = get_database(SUPABASE_URL, SUPABASE_KEY, PILOT_DATA_ONLY)
     except Exception:
         # Fail closed; never silently switch real patient records to a demo store.
         supabase = None

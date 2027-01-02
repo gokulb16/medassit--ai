@@ -5,7 +5,7 @@ The existing GitHub Pages website is a synthetic practice walkthrough. It cannot
 ## Architecture
 
 - Patient phone/browser → HTTPS website → Streamlit check-in (text, voice transcription, Gemini follow-up questions).
-- After patient consent, the server inserts the reviewed report and original transcript into the single clinic's Supabase `consultations` table. A retry uses the same request UUID.
+- After patient consent, the server inserts the reviewed report and original transcript into the single clinic's Supabase table. With `MEDICA_PILOT_DATA_ONLY=true`, the app uses `medica_pilot_consultations` and `medica_pilot_audit_events`, never the original consultation records. A retry uses the same request UUID.
 - Doctor's separate phone/browser → same HTTPS website → staff email/password sign-in → Supabase Auth verifies identity and the server checks the allowlist → audited queue access.
 - Choose **Refresh queue** to retrieve new visits. The queue is not a continuously monitored emergency service. Patients should not wait for a digital response in an emergency.
 - Website and signed Twilio WhatsApp webhook use the same appointment ledger in Supabase. The free host is stateless; no appointment records depend on its filesystem. The pilot uses a bounded JSONB snapshot with an atomic revision check to prevent concurrent overwrites; migrate to a relational appointment service before high-volume use. WhatsApp remains disabled until the separate provider and signing configuration are complete.
@@ -21,6 +21,8 @@ Use a dedicated **staging** project. If using the existing Supabase project, ver
 - In Authentication, disable public sign-ups; provision each authorized doctor as an individually verified user. Keep credentials private and use strong unique passwords. Copy the user UUIDs from Authentication → Users.
 - In project settings, locate the API URL, **server-only** secret/service-role key and separate public anon/publishable key. Put the values into the hosting environment only. Never commit them, include them in a URL, send them in chat or write them into the browser application.
 - Verify both anonymous and ordinary authenticated requests cannot access the consultation or audit tables. Test one allowlisted and one non-allowlisted account through the application's staff login. See [Supabase data security](https://supabase.com/docs/guides/database/secure-data) and [API security](https://supabase.com/docs/guides/api/securing-your-api).
+
+For **synthetic-only connected hosting**, apply [database/pilot_isolation.sql](database/pilot_isolation.sql) once. This creates a separate protected clinical record store; do not mix existing records with the pilot. Apply the original-table security remediation separately after the owner approves.
 
 Apply [database/cloud_booking.sql](database/cloud_booking.sql) after reviewing the staging schema and backing up existing data. It creates an independent booking-only record. Do not copy a real-world appointment database into the connected test site. The server-only service role needs SELECT and UPDATE, with no direct public grants.
 
