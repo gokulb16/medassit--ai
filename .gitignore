@@ -1,7 +1,0 @@
-.streamlit/secrets.toml
-.env
-.venv/
-__pycache__/
-.clinic-data/
-*.sqlite3*
-Open-Practice.html

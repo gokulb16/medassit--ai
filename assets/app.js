@@ -236,7 +236,7 @@ const home = () => `<section class="intro"><div class="wrap hero"><div>
  <p>Book a visit, share your symptoms by voice or text, and take home instructions you understand.</p>
  <div class="inline">${href('/patient/check-in', icon('mic') + (lang.value==='en'?'Describe symptoms':t(16)))}${href('/book', icon('calendar') + t(0), 'btn ghost')}</div>
  ${href('/whatsapp', icon('chat') + 'Book via WhatsApp', 'textlink')}</div>
- <figure class="photo"><img src="/assets/consultation.webp" width="1448" height="1086" alt="A doctor listening to an older patient during a consultation">
+ <figure class="photo"><img src="./assets/consultation.webp" width="1448" height="1086" alt="A doctor listening to an older patient during a consultation">
  <div class="voice"><button id="speak" aria-label="${t(20)}">${icon('voice')}</button><div><b>${t(20)}</b><small role="status" id="voiceText">${lang.value === 'en' ? 'English · தமிழ் · हिन्दी · తెలుగు · മലയാളം' : t(21)}</small></div><div class="wave" aria-hidden="true">${[7, 14, 22, 13, 24, 29, 17, 22, 12, 17, 8].map((n, i) => `<span style="height:${n}px;animation-delay:-${i * 47}ms"></span>`).join('')}</div></div></figure>
  </div></section>${cards()}${how()}<div class="wrap proof center"><h2>Your doctor has the final say</h2><p>Medica AI helps organise your words. A clinician reviews the visit and approves your instructions. This service cannot diagnose you or respond to emergencies.</p>${emergency()}</div>${band()}`;
 function speak() {
