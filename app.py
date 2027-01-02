@@ -35,7 +35,8 @@ SUPABASE_URL = setting("SUPABASE_URL")
 SUPABASE_KEY = setting("SUPABASE_SERVICE_ROLE_KEY")
 # Live mode is deliberately opt-in. Demo requires no external service or credentials.
 LIVE_REQUESTED = str(setting("MEDICA_LIVE_MODE", "false")).lower() == "true"
-LIVE = LIVE_REQUESTED and all((GEMINI_API_KEY, SUPABASE_URL, SUPABASE_KEY))
+PILOT_DATA_ONLY = str(setting("MEDICA_PILOT_DATA_ONLY", "false")).lower() == "true"
+LIVE = LIVE_REQUESTED and all((SUPABASE_URL, SUPABASE_KEY))
 DOCTOR_PIN = DEMO_PIN  # never accepted in connected mode
 SUPABASE_ANON_KEY = setting("SUPABASE_ANON_KEY")
 STAFF_IDS = allowed_ids(setting("MEDICA_STAFF_USER_IDS"))
@@ -70,7 +71,8 @@ if LIVE:
         # Fail closed; never silently switch real patient records to a demo store.
         supabase = None
     try:
-        ai_client = get_ai_client(GEMINI_API_KEY)
+        if GEMINI_API_KEY:
+            ai_client = get_ai_client(GEMINI_API_KEY)
     except Exception:
         # An AI outage must not prevent staff from accessing stored visits.
         ai_client = None
@@ -378,7 +380,7 @@ if not LIVE:
     st.info("Demo mode · Use invented patient details only. Records remain in this session; no Gemini or Supabase calls. Staff demo PIN: " + DEMO_PIN)
 else:
     st.caption("Connected clinic pilot · Clinical review required. Not an emergency dispatch service.")
-    if str(setting("MEDICA_PILOT_DATA_ONLY", "false")).lower() == "true":
+    if PILOT_DATA_ONLY:
         st.warning("Connected test environment. Use invented patient details only — no real health information.")
     if not STAFF_CONFIGURED:
         st.warning("Clinic staff access is not configured. New live check-ins cannot be submitted.")
@@ -425,7 +427,7 @@ if view == "Check-in":
                 st.rerun()
             col1, col2 = st.columns(2)
             p_name = col1.text_input(tr("Name (optional)"), placeholder="Your full name", max_chars=100)
-            p_phone = col2.text_input(tr("Phone (optional)"), placeholder="Your phone number", max_chars=30)
+            p_phone = col2.text_input(tr("Phone (optional)"), placeholder="Disabled in test mode" if LIVE and PILOT_DATA_ONLY else "Your phone number", max_chars=30, disabled=LIVE and PILOT_DATA_ONLY)
             col3, col4, col5 = st.columns(3)
             age = col3.number_input(tr("Age"), min_value=0, max_value=120, value=30)
             gender = col4.selectbox(tr("Gender"), ["Female", "Male", "Other"])
@@ -436,7 +438,8 @@ if view == "Check-in":
             guided = st.toggle(tr("Use simple guided questions (no AI needed)"), value=not LIVE or ai_client is None,
                                  disabled=not LIVE or ai_client is None)
             consent = st.checkbox(
-                (("I agree to share my check-in with clinic staff. Supabase stores it; Gemini processes "
+                (("I will use only invented details. " if LIVE and PILOT_DATA_ONLY else "") +
+                ("I agree to share my check-in with clinic staff. Supabase stores it; Gemini processes "
                  "symptoms, profile, recordings and photos when AI features are used. Google text-to-speech "
                  "processes text I choose to hear.") if LIVE else
                 "I understand this is a demonstration. I will use invented information only.")

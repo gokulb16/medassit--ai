@@ -8,7 +8,7 @@ The existing GitHub Pages website is a synthetic practice walkthrough. It cannot
 - After patient consent, the server inserts the reviewed report and original transcript into the single clinic's Supabase `consultations` table. A retry uses the same request UUID.
 - Doctor's separate phone/browser → same HTTPS website → staff email/password sign-in → Supabase Auth verifies identity and the server checks the allowlist → audited queue access.
 - Choose **Refresh queue** to retrieve new visits. The queue is not a continuously monitored emergency service. Patients should not wait for a digital response in an emergency.
-- Website and signed Twilio WhatsApp webhook use the same appointment database on one attached persistent disk. The disk survives application restarts. WhatsApp remains disabled until the separate provider and signing configuration are complete.
+- Website and signed Twilio WhatsApp webhook use the same appointment ledger in Supabase. The free host is stateless; no appointment records depend on its filesystem. The pilot uses a bounded JSONB snapshot with an atomic revision check to prevent concurrent overwrites; migrate to a relational appointment service before high-volume use. WhatsApp remains disabled until the separate provider and signing configuration are complete.
 
 This is a single-clinic connected test environment. It must not receive actual patient data until the clinic, clinicians, and privacy/security reviewers complete the launch gates in [SAFETY.md](SAFETY.md) and [PILOT.md](PILOT.md). The configuration initially displays an invented-data-only warning.
 
@@ -22,25 +22,28 @@ Use a dedicated **staging** project. If using the existing Supabase project, ver
 - In project settings, locate the API URL, **server-only** secret/service-role key and separate public anon/publishable key. Put the values into the hosting environment only. Never commit them, include them in a URL, send them in chat or write them into the browser application.
 - Verify both anonymous and ordinary authenticated requests cannot access the consultation or audit tables. Test one allowlisted and one non-allowlisted account through the application's staff login. See [Supabase data security](https://supabase.com/docs/guides/database/secure-data) and [API security](https://supabase.com/docs/guides/api/securing-your-api).
 
+Apply [database/cloud_booking.sql](database/cloud_booking.sql) after reviewing the staging schema and backing up existing data. It creates an independent booking-only record. Do not copy a real-world appointment database into the connected test site. The server-only service role needs SELECT and UPDATE, with no direct public grants.
+
 ## 2. Provision the HTTPS host
 
-The repository includes a [Render Blueprint](render.yaml) for the full Python container. It targets this feature branch pending review, in Singapore, uses one instance and a 1 GB persistent disk. **This plan is paid; review and approve current provider pricing before creating resources.** Do not choose an ephemeral free disk for real appointment persistence. Review [Render persistent disks](https://render.com/docs/disks) and [Blueprint specification](https://render.com/docs/blueprint-spec).
+The [Render Blueprint](render.yaml) and Dockerfile target the feature branch on the **free** web-service plan in Singapore, with no attached disk. Storage is in Supabase. Free hosting sleeps after inactivity, may cold-start slowly, has monthly usage limits, and is not appropriate for operational healthcare. Supabase free projects can pause too. Neither free tier guarantees continuously available service. Review [Render free services](https://render.com/docs/free) and [Supabase project pausing](https://supabase.com/docs/guides/platform/free-project-pausing).
 
-1. In the Render account, connect GitHub and authorize access to the Medica AI repository. Create a Blueprint from the repository and the branch containing this file. Review the configuration and estimated charges before confirming. Keep service deployment manual until review; if you later merge the PR, update the configured branch to main.
+1. In the Render account, connect GitHub and authorize access to the Medica AI repository. Create a Blueprint from the repository and the branch containing this file. Confirm the free plan and no paid resources before continuing. Keep service deployment manual until review; if you later merge the PR, update the configured branch to main.
 2. Fill the environment variables in Render's protected settings:
 
 | Variable | Value |
 |---|---|
 | MEDICA_LIVE_MODE | true |
 | MEDICA_PILOT_DATA_ONLY | true (fictional-data setup and testing only) |
-| GEMINI_API_KEY | Your own Gemini API key |
+| GEMINI_API_KEY | Your own Gemini API key (voice and AI follow-ups; guided text works without it) |
 | GEMINI_MODEL | A model supported by that Gemini project for text, JSON, image and audio |
 | SUPABASE_URL | Staging project HTTPS URL |
 | SUPABASE_SERVICE_ROLE_KEY | Server-only Supabase secret/service-role key |
 | SUPABASE_ANON_KEY | Separate public anon/publishable key |
 | MEDICA_STAFF_USER_IDS | Comma-separated authorized staff UUIDs |
-| CLINIC_NAME, CLINIC_ADDRESS, CLINIC_PHONE | Verified clinic contact details |
-| BOOKING_DB | /data/medica/appointments.sqlite3 (the Blueprint sets this) |
+| CLINIC_NAME | Medica AI Test Clinic for fictional-data testing |
+| CLINIC_ADDRESS, CLINIC_PHONE | Required for non-pilot clinic use; never invent details |
+| BOOKING_BACKEND | supabase (the Blueprint sets this) |
 
 3. Deploy. Record the exact HTTPS origin from the provider, not a guessed service URL. Check `/api/health` returns `{"status":"ok"}` (only liveness, not readiness). Open `/api/state` and confirm `demo: false`, `pilot: true`, `ready: true` before testing booking. Open the actual patient and staff screens to verify the clinical services, too.
 4. Share the HTTPS root address for the website. Patient check-in: `/patient/check-in`; staff dashboard: `/doctor/login`; schedule manager: `/staff/schedule`. These must be on the same hosted origin. A patient does not need a ChatGPT account or a staff login.
@@ -68,4 +71,4 @@ Publish that single output as `index.html` on the existing `gh-pages` branch. It
 
 ## Costs, ongoing availability and responsibility
 
-No ChatGPT subscription or ChatGPT-hosted website is needed. The independent hosting account, Supabase, Gemini API and optional Twilio account must remain active. Their own quotas, costs, retention and service policies apply. A persistent disk is not a substitute for off-host backups; arrange and test restore procedures, encrypted backups, retention/deletion, staff account management, and monitoring before accepting actual patient data. The host configuration and automated tests cannot certify clinical accuracy, licensing, data-protection compliance or uptime.
+No ChatGPT subscription or ChatGPT-hosted website is needed. The independent hosting account, Supabase, Gemini API and optional Twilio account must remain active. Their own quotas, costs, retention and service policies apply. The free-tier ledger is capped at 2 MB to prevent unbounded reads. If it reaches capacity it rejects further writes rather than losing appointments. Arrange and test restore procedures, encrypted backups, retention/deletion, staff account management, uptime and monitoring before accepting actual patient data. The host configuration and automated tests cannot certify clinical accuracy, licensing, data-protection compliance or uptime.

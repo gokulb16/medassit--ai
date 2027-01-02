@@ -120,6 +120,17 @@ class ConnectedSessions(TestCase):
         self.sign_in(doctor)
         self.assertEqual(doctor.selectbox[0].value["patient_name"], "Fictional patient")
 
+    def test_missing_ai_key_keeps_guided_intake_enabled(self):
+        at = self.session(GEMINI_API_KEY="")
+        self.assertTrue(at.toggle[0].disabled)
+        self.assertTrue(at.toggle[0].value)
+        at.checkbox[0].check().run()
+        self.click(at, "Start Check-In")
+        at.chat_input[0].set_value("Fictional symptom").run()
+        self.click(at, "Finish")
+        self.assertEqual(len(self.db.rows), 1)
+        self.ai_factory.assert_not_called()
+
     def test_incomplete_connected_config_never_exposes_demo_pin(self):
         for view in ("checkin", "doctor"):
             at = self.session(view, SUPABASE_SERVICE_ROLE_KEY="")

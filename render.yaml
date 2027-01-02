@@ -1,26 +1,22 @@
-# Review hosting charges before applying this Blueprint.
-# One clinic, one instance with a durable disk; staff and patient data in Supabase.
+# Free-tier prototype: durable appointment and clinical storage in Supabase.
+# Free services can sleep; not for real patient use.
 services:
   - type: web
     name: medica-ai-clinic
     runtime: docker
     branch: feature/patient-first-clinic
     region: singapore
-    plan: starter
+    plan: free
     numInstances: 1
     autoDeployTrigger: "off"
     healthCheckPath: /api/health
-    disk:
-      name: clinic-appointments
-      mountPath: /data/medica
-      sizeGB: 1
     envVars:
       - key: MEDICA_LIVE_MODE
         value: "true"
       - key: MEDICA_PILOT_DATA_ONLY
         value: "true"
-      - key: BOOKING_DB
-        value: /data/medica/appointments.sqlite3
+      - key: BOOKING_BACKEND
+        value: supabase
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
@@ -34,8 +30,4 @@ services:
       - key: MEDICA_STAFF_USER_IDS
         sync: false
       - key: CLINIC_NAME
-        sync: false
-      - key: CLINIC_ADDRESS
-        sync: false
-      - key: CLINIC_PHONE
-        sync: false
+        value: Medica AI Test Clinic
