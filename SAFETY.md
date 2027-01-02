@@ -4,7 +4,7 @@ Use synthetic data until the clinic has reviewed the workflow, translations, per
 
     python -m pip install -r requirements.txt
     python -m unittest -v
-    streamlit run app.py
+    python server.py
 
 Keep GEMINI_API_KEY, SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Streamlit Secrets. GEMINI_MODEL remains optional. Demo PIN is synthetic-only. In connected mode, use individual Supabase Auth accounts, a separate public API key, and the explicit staff UUID allowlist. Missing configuration disables live staff access. After five failures this session pauses login for one minute. Access expires after 15 minutes on the next interaction. Lock before leaving the screen. Session limits alone are not centralized throttling. Verify provider rate limits and stronger authentication policies before production.
 
@@ -35,7 +35,7 @@ The examples in safeguards.py are conservative and incomplete. Historical or neg
 
 ## Patient-first clinic release
 
-By default, the app is a **synthetic demo** using isolated in-memory records. Live mode requires explicit configuration. In connected mode, AI failure triggers guided questions and a raw, unassessed clinical brief; database failure must never be presented as a successful submission. A downloaded symptom note is unverified and may contain sensitive information. Do not store it on shared devices.
+By default, the app is a **synthetic demo** using isolated in-memory clinical records. The separate appointment service keeps a local SQLite ledger. See [booking security and retention](BOOKING.md). Live mode requires explicit configuration. In connected mode, AI failure triggers guided questions and a raw, unassessed clinical brief; database failure must never be presented as a successful submission. A downloaded symptom note is unverified and may contain sensitive information. Do not store it on shared devices.
 
 Voice transcripts must be reviewed; a possible emergency in the unconfirmed transcript still interrupts intake. Neither a local phrase check nor an AI flag establishes that the patient is safe. Staff queue requests first filter waiting visits and order persistent red flags; the queue remains bounded and requires manual refresh. A live clinician must monitor the clinic independently of the application.
 

@@ -86,3 +86,10 @@
 [data-testid="stDownloadButton"] button {border-color:#00796c;color:#00695f}
 [data-testid="stAlertContainer"] {line-height:1.45}
 @media(max-width:740px){.stApp [data-testid="stText"] pre {line-height:1.6;font-size:1rem}}
+.st-key-navbar .brand {flex-shrink:0;white-space:nowrap}
+.st-key-navbar [role=radiogroup] {flex-wrap:wrap}
+.st-key-navbar [role=radiogroup] label {padding:8px 10px}
+.st-key-navbar [role=radiogroup] label p {font-size:15px}
+.stApp button[kind="primary"] {background:#006b5e}
+.stApp button[kind="primary"]:disabled {background:#e3eeec}
+@media(max-width:740px){.st-key-navbar [role=radiogroup] label{flex:1 1 28%;min-width:80px}}

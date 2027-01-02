@@ -12,11 +12,13 @@ def navigation():
     css = (ROOT / "clinic.css").read_text(encoding="utf8")
     st.html("<style>" + css.replace("CLINIC_ART", art) + "</style>")
     with st.container(key="navbar"):
-        brand, menu = st.columns([1, 2], vertical_alignment="center")
+        brand, menu = st.columns([1, 3], vertical_alignment="center")
         with brand:
-            st.html("""<div class="brand"><span>✚</span>Medica<em>AI</em></div>""")
+            st.html("""<a class="brand" href="/" target="_self" style="text-decoration:none;color:#123c3c"><span>✚</span>Medica<em>AI</em></a>""")
         with menu:
-            return st.radio("Switch View", ["Check-in", "Doctor", "My slip", "Find care"],
+            views = ["Check-in", "Doctor", "My slip", "Find care", "Schedule"]
+            initial = {"checkin":0,"doctor":1,"slip":2,"care":3,"schedule":4}.get(st.query_params.get("clinic"),0)
+            return st.radio("Switch View", views, index=initial,
                             horizontal=True, label_visibility="collapsed")
 
 

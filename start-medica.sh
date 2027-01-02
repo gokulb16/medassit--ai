@@ -2,8 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 if [ ! -x .venv/bin/python ]; then python3 -m venv .venv; fi
-if [ ! -f .venv/medica-ready ]; then
+if [ ! -f .venv/booking-ready ]; then
   .venv/bin/python -m pip install -r requirements.txt
-  touch .venv/medica-ready
+  touch .venv/booking-ready
 fi
-exec .venv/bin/python -m streamlit run app.py --server.address localhost
+exec .venv/bin/python server.py

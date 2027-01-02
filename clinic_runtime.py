@@ -3,6 +3,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from uuid import uuid4
+from intake_prompts import LANGS, SPECIAL, topic_for
 
 DEMO_PIN = "73190582"  # Public demo only; never used for real patient access.
 
@@ -98,6 +99,10 @@ READY = {
 def guided_question(transcript, lang):
     count = sum(m["role"] == "user" for m in transcript)
     questions = QUESTIONS.get(lang, QUESTIONS["en-IN"])
+    if count == 2 and lang in LANGS:
+        topic = topic_for(" ".join(m["text"] for m in transcript if m["role"] == "user"))
+        if topic:
+            return SPECIAL[topic][LANGS.index(lang)], False
     if 1 <= count <= len(questions):
         return questions[count - 1], False
     return READY.get(lang, READY["en-IN"]), True

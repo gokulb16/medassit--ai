@@ -276,7 +276,7 @@ def lock_staff():
     st.session_state.rx_list = []
     st.session_state.rx_draft = None
     for key in list(st.session_state):
-        if str(key).startswith("visit_"):
+        if str(key).startswith(("visit_","desk_")):
             st.session_state.pop(key, None)
     st.session_state.pop("rx_patient", None)
     st.session_state.pop("queue_search", None)
@@ -396,6 +396,7 @@ if view == "Check-in":
             lang_code = st.selectbox(
                 "Preferred language  /  भाषा  /  மொழி  /  భాష  /  ഭാഷ",
                 options=list(LANGUAGES.keys()),
+                index=list(LANGUAGES).index(st.query_params.get("lang")) if st.query_params.get("lang") in LANGUAGES else 0,
                 format_func=lambda k: LANGUAGES[k]["label"],
             )
             tr = lambda label: bilingual(label, lang_code)
@@ -499,9 +500,9 @@ if view == "Check-in":
             audio_input = None
             if LIVE and ai_client is not None and not st.session_state.p_guided:
                 audio_input = st.audio_input("Tap to speak your symptoms", key=f"mic_{len(st.session_state.p_messages)}")
-            typed_text = st.chat_input(tr("Or type your symptoms in your selected language..."))
+            typed_text = st.chat_input(tr("Or type your symptoms in your selected language..."), max_chars=2000)
 
-            user_text = sanitized_input(typed_text)
+            user_text = sanitized_input(typed_text, limit=10000)
             if audio_input is not None and not user_text:
                 # Review voice transcription before sharing it with the clinician.
                 voice_key = f"voice_{len(st.session_state.p_messages)}"
@@ -619,6 +620,15 @@ if view == "Check-in":
 # ==========================================
 # VIEW 2: DOCTOR DASHBOARD
 # ==========================================
+elif view == "Schedule":
+    ui.banner("Clinic desk", "Appointments", "Review bookings, arrivals and open times.")
+    if LIVE_REQUESTED and not LIVE:
+        st.error("Connected clinic configuration is incomplete.")
+        st.stop()
+    require_staff()
+    from desk import schedule
+    schedule(st.session_state.staff_session.actor_id if LIVE else "demo")
+
 elif view == "Doctor":
     ui.banner("Clinical workspace", "Doctor dashboard", "Review patient histories, record vitals and prepare prescriptions.")
 
@@ -764,7 +774,8 @@ elif view == "Doctor":
             st.text(", ".join(brief.get("red_flags", [])))
         if not brief or "chief_complaint" not in brief:
             st.warning("History, urgency and allergies are unverified. Review the transcript with the patient.")
-            st.json(selected.get("transcript", []))
+            for line in selected.get("transcript") or []:
+                st.text(("Patient" if line.get("role")=="user" else "Intake") + " · " + str(line.get("text","")))
         elif brief:
             st.caption("AI-generated summary; review against the original transcript before use.")
             urgency = brief.get("urgency_flag", "ROUTINE")
@@ -903,6 +914,8 @@ elif view == "My slip":
     ui.banner("After your visit", "Take-home slip", "Review your medicines, tests and follow-up instructions.")
     own_id = st.session_state.slip_id
     if own_id is None:
+        if not staff_active():
+            st.info("No visit is linked to this tab. Open My slip in the original check-in tab or ask clinic staff for a printed copy. Only authorised staff can look up other visits.")
         require_staff()
         if not audit_guard("slip_list_access"):
             st.stop()

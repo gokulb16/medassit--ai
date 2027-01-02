@@ -1,0 +1,10 @@
+**
+!*.py
+!clinic.svg
+!clinic.css
+!portal/
+!portal/**
+!.streamlit/
+!.streamlit/config.toml
+.streamlit/secrets.toml
+!requirements.txt
